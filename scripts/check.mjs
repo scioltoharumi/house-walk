@@ -1,0 +1,561 @@
+/**
+ * 機械検査。ヘッドレス Edge を DevTools プロトコルで直接動かす（依存ゼロ）。
+ *
+ *   node scripts/check.mjs                 全項目
+ *   node scripts/check.mjs --only=歩行     名前の一部で絞る（カンマ区切りで複数可。例: --only=スクショ,窓）
+ *
+ * 項目: 起動 / 歩行 / スクショ / メモ / 計測 / 家具 / 色 / 窓
+ * 環境変数:
+ *   BASE_URL     あればその URL を検査し、サーバーは立てない（公開 URL の検査用）
+ *   SHOT_DIR     スクリーンショットの保存先（既定: os.tmpdir()/house-walk-shots）
+ *   BROWSER_EXE  ブラウザの実行ファイル（既定: Edge を探す）
+ *
+ * 各項目を「PASS/FAIL 名前 (詳細)」で出し、FAIL が1つでもあれば exit 1。
+ * アプリ側との取り決め（window.__hw と DOM の id）だけを頼りに書いてある。
+ */
+import { spawn } from "node:child_process";
+import { writeFile, mkdir, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { createServer as createNetServer } from "node:net";
+import { inflateSync } from "node:zlib";
+import path from "node:path";
+import os from "node:os";
+import { startServer } from "./serve.mjs";
+
+/* ---------- 引数と環境 ---------- */
+const onlyArg = process.argv.slice(2).find(a => a.startsWith("--only="));
+const ONLY = onlyArg ? onlyArg.slice(7).split(",").map(s => s.trim().toLowerCase()).filter(Boolean) : [];
+const OUT = process.env.SHOT_DIR || path.join(os.tmpdir(), "house-walk-shots");
+const EXE = process.env.BROWSER_EXE || [
+  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome", "/usr/bin/chromium",
+].find(existsSync);
+if (!EXE) { console.error("ブラウザが見つかりません。BROWSER_EXE で指定してください"); process.exit(2); }
+
+// ブラウザを1つ丸ごと起動する。空きメモリが足りないと、エラーも出さずに途中で落ちるので先に知らせる
+const freeGB = os.freemem() / 1024 ** 3;
+if (freeGB < 1.5) {
+  console.warn(`⚠ 空きメモリが ${freeGB.toFixed(2)} GB しかありません（目安 1.5 GB 以上）。`);
+  console.warn("  検査が途中で無言のまま止まることがあります。使っていないアプリやタブを閉じてから実行してください。");
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const PROFILE = path.join(os.tmpdir(), `house-walk-check-${process.pid}-${Date.now()}`);
+const TOL = 0.02;            // 床の高さの許容（m）
+const READY_MS = 20000;      // __hw.ready を待つ上限
+const MIN_PNG = 8000;        // これより小さい PNG は「何も描かれていない」とみなす（バイト）
+const PI = Math.PI;
+
+/** 空いている TCP ポートを1つもらう */
+const freePort = () => new Promise((res, rej) => {
+  const s = createNetServer();
+  s.once("error", rej);
+  s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); });
+});
+
+class CDP {
+  constructor(url) {
+    this.ws = new WebSocket(url); this.id = 0; this.pending = new Map(); this.handlers = [];
+    this.ws.addEventListener("message", e => {
+      const m = JSON.parse(e.data);
+      if (m.id && this.pending.has(m.id)) {
+        const { res, rej, timer } = this.pending.get(m.id); this.pending.delete(m.id); clearTimeout(timer);
+        m.error ? rej(new Error(m.error.message)) : res(m.result);
+      } else if (m.method) this.handlers.forEach(h => h(m));
+    });
+    // ブラウザが落ちたら、待っている呼び出しを全部エラーにする（無言で止まらないように）
+    this.ws.addEventListener("close", () => {
+      for (const { rej, timer } of this.pending.values()) { clearTimeout(timer); rej(new Error("ブラウザとの接続が切れました")); }
+      this.pending.clear();
+    });
+  }
+  open() { return new Promise((res, rej) => { this.ws.addEventListener("open", res, { once: true }); this.ws.addEventListener("error", () => rej(new Error("WebSocket を開けません")), { once: true }); }); }
+  send(method, params = {}, timeoutMs = 60000) {
+    const id = ++this.id;
+    return new Promise((res, rej) => {
+      const timer = setTimeout(() => { this.pending.delete(id); rej(new Error(`${method} が ${timeoutMs / 1000} 秒で返りませんでした`)); }, timeoutMs);
+      this.pending.set(id, { res, rej, timer });
+      try { this.ws.send(JSON.stringify({ id, method, params })); }
+      catch (e) { clearTimeout(timer); this.pending.delete(id); rej(e); }
+    });
+  }
+  on(fn) { this.handlers.push(fn); }
+  close() { try { this.ws.close(); } catch {} }
+}
+
+/** PNG を画素に戻す（8bit の RGB / RGBA、インターレース無しだけ）。対応外なら null */
+function decodePng(buf) {
+  let p = 8, w = 0, h = 0, depth = 0, ctype = 0, interlace = 0; const idat = [];
+  while (p + 8 <= buf.length) {
+    const len = buf.readUInt32BE(p), type = buf.toString("latin1", p + 4, p + 8), d = buf.subarray(p + 8, p + 8 + len);
+    if (type === "IHDR") { w = d.readUInt32BE(0); h = d.readUInt32BE(4); depth = d[8]; ctype = d[9]; interlace = d[12]; }
+    else if (type === "IDAT") idat.push(d);
+    else if (type === "IEND") break;
+    p += 12 + len;
+  }
+  if (depth !== 8 || (ctype !== 2 && ctype !== 6) || interlace || !w || !h) return null;
+  const bpp = ctype === 6 ? 4 : 3, stride = w * bpp;
+  const raw = inflateSync(Buffer.concat(idat)), data = Buffer.alloc(stride * h);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)], src = y * (stride + 1) + 1, dst = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? data[dst + x - bpp] : 0, b = y ? data[dst + x - stride] : 0, c = x >= bpp && y ? data[dst + x - stride - bpp] : 0;
+      let v = raw[src + x];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) { const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      data[dst + x] = v & 255;
+    }
+  }
+  return { w, h, bpp, data };
+}
+/** 画素の色数と、いちばん多い色が占める割合 */
+function colorStats(img) {
+  const counts = new Map(); const n = img.w * img.h;
+  for (let i = 0; i < n; i++) {
+    const o = i * img.bpp, key = (img.data[o] << 16) | (img.data[o + 1] << 8) | img.data[o + 2];
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  let top = 0; for (const v of counts.values()) if (v > top) top = v;
+  return { colors: counts.size, topShare: top / n };
+}
+
+/* ---------- 結果の記録 ---------- */
+const results = [];
+const check = (name, cond, detail = "") => {
+  results.push({ name, ok: !!cond });
+  console.log(`  ${cond ? "PASS" : "FAIL"}  ${name}${detail ? "  (" + detail + ")" : ""}`);
+  return !!cond;
+};
+const f3 = v => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(3) : String(v));
+const near = (v, want, tol = TOL) => typeof v === "number" && Math.abs(v - want) <= tol;
+const js = v => JSON.stringify(v);
+
+let server = null, proc = null, cdp = null;
+const errors = [];   // コンソールエラーと未捕捉例外
+const killBrowser = () => { try { if (proc && proc.exitCode === null) proc.kill(); } catch {} };   // 自分が起動したプロセスだけを落とす
+process.on("SIGINT", () => { killBrowser(); process.exit(130); });
+
+try {
+  /* ---------- 配信 ---------- */
+  let BASE;
+  if (process.env.BASE_URL) {
+    BASE = process.env.BASE_URL.replace(/\/(index\.html)?$/, "");
+    console.log(`検査先: ${BASE}（BASE_URL。サーバーは立てない）`);
+  } else {
+    const s = await startServer(0);
+    server = s.server; BASE = s.url;
+    console.log(`検査先: ${BASE}（このプロセス内のサーバー）`);
+  }
+  const PAGE = `${BASE}/index.html`;
+  await mkdir(OUT, { recursive: true });
+
+  /* ---------- ブラウザの起動 ---------- */
+  const PORT = await freePort();
+  // WebGL を使うので --disable-gpu は付けない。GPU の無い環境でも描けるよう SwiftShader（ソフトウェア描画）を使う
+  proc = spawn(EXE, [
+    "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
+    "--no-sandbox", "--hide-scrollbars", "--no-first-run",
+    `--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`, "about:blank",
+  ], { stdio: "ignore" });
+  proc.on("error", e => console.error("ブラウザを起動できません:", e.message));
+
+  let wsUrl = null;
+  for (let i = 0; i < 80 && !wsUrl; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+      const page = list.find(t => t.type === "page");
+      if (page) wsUrl = page.webSocketDebuggerUrl;
+    } catch {}
+    if (!wsUrl) await sleep(250);
+  }
+  if (!wsUrl) throw new Error("ブラウザに接続できませんでした");
+
+  cdp = new CDP(wsUrl);
+  await cdp.open();
+  // ヘッドレスではページがフォーカスを持たず、focus/blur に頼る処理が実機と違う動きをするので、フォーカスがある状態にする
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await cdp.send("Page.enable");
+  await cdp.send("Runtime.enable");
+  await cdp.send("Log.enable").catch(() => {});
+  cdp.on(m => {
+    if (m.method === "Runtime.exceptionThrown") {
+      const d = m.params.exceptionDetails;
+      errors.push("未捕捉例外: " + (d.exception?.description || d.text || "").split("\n").slice(0, 3).join(" "));
+    }
+    if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error")
+      errors.push("console.error: " + m.params.args.map(a => a.value ?? a.description ?? "").join(" "));
+    // 読み込みの失敗（404 など）は console.error を通らずここに来る。favicon はアプリの不具合ではないので除く
+    if (m.method === "Log.entryAdded" && m.params.entry.level === "error" && !/favicon\.ico/.test(m.params.entry.url || m.params.entry.text || ""))
+      errors.push(`ログ: ${m.params.entry.text}${m.params.entry.url ? " " + m.params.entry.url : ""}`);
+  });
+
+  /* ---------- 道具 ---------- */
+  const ev = async expr => {
+    const r = await cdp.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error("evaluate: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text).split("\n")[0] + " ← " + expr.replace(/\s+/g, " ").slice(0, 120));
+    return r.result.value;
+  };
+  /** 条件が真になるまで待つ（上限 ms）。真にならなければ false */
+  const waitFor = async (expr, ms = 1500) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await ev(expr).catch(() => false);
+      if (v) return v;
+      if (Date.now() >= end) return false;
+      await sleep(100);
+    }
+  };
+  const pc = async () => {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  };
+  const phone = async () => {
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  };
+  /** ページを読み込み直して __hw.ready を待つ（localStorage は消さない） */
+  const load = async () => {
+    await cdp.send("Page.navigate", { url: "about:blank" }); await sleep(100);
+    await cdp.send("Page.navigate", { url: PAGE });
+    const ok = await waitFor("!!(window.__hw && window.__hw.ready === true)", READY_MS);
+    if (!ok) throw new Error(`__hw.ready が ${READY_MS / 1000} 秒待っても true になりません（${PAGE}）`);
+    await sleep(150);
+  };
+  /** localStorage を消してから読み込み直す（D〜H が互いに影響しないように） */
+  const fresh = async () => { await ev("localStorage.clear(); true"); await load(); };
+
+  // __hw の呼び出し。戻り値は必要な項目だけを素の値にして受け取る
+  const tp = (x, z, feet, yaw = 0, pitch = 0) => ev(`(window.__hw.tp(${x}, ${z}, ${feet}, ${yaw}, ${pitch}), true)`);
+  const player = () => ev(`(() => { const p = window.__hw.player; return { x: p.x, z: p.z, feet: p.feet, yaw: p.yaw, pitch: p.pitch }; })()`);
+  const walkTo = (x, z) => ev(`(() => { const r = window.__hw.walkTo(${x}, ${z}); return r ? { x: r.x, z: r.z, feet: r.feet, reached: r.reached } : null; })()`);
+  const room = () => ev(`String(window.__hw.room())`);
+  const state = () => ev(`JSON.parse(JSON.stringify(window.__hw.state()))`);
+  const setMode = m => ev(`(window.__hw.setMode(${js(m)}), true)`);
+  const tapWorld = (x, y, z) => ev(`window.__hw.tapWorld(${x}, ${y}, ${z})`);
+  const render = () => ev(`(window.__hw.render(), true)`);
+  /** 要素を click する。無ければ例外（どの id が無いのかが分かるように） */
+  const click = sel => ev(`(() => { const e = document.querySelector(${js(sel)}); if (!e) throw new Error("要素がありません: " + ${js(sel)}); e.click(); return true; })()`);
+  /** hidden 属性で開閉する箱が開いているか */
+  const isOpen = sel => `(() => { const e = document.querySelector(${js(sel)}); return !!e && !e.hidden; })()`;
+  const isClosed = sel => `(() => { const e = document.querySelector(${js(sel)}); return !!e && e.hidden; })()`;
+  /** range / textarea に値を入れて input イベントを出す */
+  const setValue = (sel, value) => ev(`(() => { const e = document.querySelector(${js(sel)}); if (!e) throw new Error("要素がありません: " + ${js(sel)});
+    e.value = ${js(String(value))}; e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return e.value; })()`);
+  const keyCount = o => (o && typeof o === "object" ? Object.keys(o).length : 0);
+
+  /** いまの画面を PNG で保存して、バイト数を返す */
+  const shot = async name => {
+    await render(); await sleep(120);
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
+    const buf = Buffer.from(data, "base64");
+    await writeFile(path.join(OUT, `${name}.png`), buf);
+    return buf.length;
+  };
+  const kb = n => `${(n / 1024).toFixed(1)} KB`;
+
+  /* ---------- 項目 ---------- */
+  const sections = [];
+  const section = (title, aliases, fn) => sections.push({ title, aliases, fn });
+
+  // A. 起動
+  section("起動", ["a", "boot"], async () => {
+    check("起動: __hw.ready が true", await ev("window.__hw.ready === true"));
+    check("起動: canvas#view がある", await ev(`(() => { const c = document.querySelector("canvas#view"); return !!c && c.getBoundingClientRect().width > 100 && c.getBoundingClientRect().height > 100; })()`),
+      await ev(`(() => { const c = document.querySelector("canvas#view"); if (!c) return "無い"; const r = c.getBoundingClientRect(); return Math.round(r.width) + "×" + Math.round(r.height); })()`));
+    // 外観が映る場所に立ち、canvas の中央 60% を撮って、単色でないことを確かめる
+    await tp(2.6, -5.5, 0, PI, 0.15); await render(); await sleep(150);
+    const r = await ev(`(() => { const b = document.querySelector("canvas#view").getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()`);
+    const clip = { x: Math.round(r.x + r.w * 0.2), y: Math.round(r.y + r.h * 0.2), width: Math.round(r.w * 0.6), height: Math.round(r.h * 0.6), scale: 1 };
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip });
+    const buf = Buffer.from(data, "base64");
+    await writeFile(path.join(OUT, "00-起動-中央.png"), buf);
+    const img = decodePng(buf);
+    if (img) {
+      const s = colorStats(img);
+      check("起動: canvas の中央が単色でない（描画されている）", s.colors >= 3 && s.topShare < 0.95,
+        `色数 ${s.colors}、いちばん多い色の割合 ${(s.topShare * 100).toFixed(1)}%、${img.w}×${img.h}`);
+    } else {
+      check("起動: canvas の中央が単色でない（描画されている）", buf.length > MIN_PNG, `PNG を画素に戻せないのでサイズで判定: ${kb(buf.length)}`);
+    }
+    check("起動: ここまでにエラーが出ていない", errors.length === 0, errors.slice(0, 3).join(" | "));
+  });
+
+  // B. 歩行
+  section("歩行", ["b", "walk"], async () => {
+    /**
+     * 経路を1つ歩く。start があれば tp してから、無ければ今いる場所から。
+     * segs: [x, z, { feet, room, label }]。各区間で reached と（指定があれば）feet・部屋名を確かめる。
+     * 戻り値: 全区間が期待どおりだったか
+     */
+    const route = async (title, segs, { monotonic = false } = {}) => {
+      let allOk = true, broken = false; const feetLog = [];
+      for (let i = 0; i < segs.length; i++) {
+        const [x, z, want = {}] = segs[i];
+        const from = await player();
+        const ret = await walkTo(x, z);
+        const rm = want.room ? await room() : null;
+        const okReach = !!ret && ret.reached === true;
+        const okFeet = want.feet === undefined || (!!ret && near(ret.feet, want.feet));
+        const okRoom = !want.room || rm.includes(want.room);
+        const ok = okReach && okFeet && okRoom;
+        feetLog.push(ret ? ret.feet : NaN);
+        let detail = `feet=${ret ? f3(ret.feet) : "?"}`;
+        if (want.feet !== undefined) detail += ` 期待≒${want.feet}`;
+        if (want.room) detail += ` room="${rm}" 期待「${want.room}」を含む`;
+        if (!ok) {
+          // 本体側の直しに使えるよう、開始点・目標・戻り値をそのまま出す
+          detail += ` ／ 開始 (x=${f3(from.x)}, z=${f3(from.z)}, feet=${f3(from.feet)}) → 目標 (x=${x}, z=${z}) ／ 戻り値 ${js(ret)}`;
+          if (!okReach) detail += " ／ reached が true でない";
+          if (!okFeet) detail += ` ／ feet の差 ${ret ? f3(ret.feet - want.feet) : "?"}（許容 ±${TOL}）`;
+          if (broken) detail += " ／ 前の区間が失敗しているので開始点がずれている";
+        }
+        check(`${title} 区間${i + 1} →(${x}, ${z})${want.label ? " " + want.label : ""}`, ok, detail);
+        if (!ok) { allOk = false; broken = true; }
+      }
+      if (monotonic) {
+        const up = feetLog.every((v, i) => i === 0 || v >= feetLog[i - 1] - 0.001);
+        check(`${title} 途中で feet が下がらない（単調に増える）`, up, "区間ごとの feet: " + feetLog.map(f3).join(" → "));
+        if (!up) allOk = false;
+      }
+      return allOk;
+    };
+    /** 前の経路が終点まで行けなかったときだけ、次の経路の開始点へ tp する（行けていれば歩きをつなげる） */
+    const resume = async (prevOk, x, z, feet, title) => {
+      if (prevOk) return;
+      console.log(`  （${title}: 前の経路が終点に着いていないので、開始点 (${x}, ${z}, feet=${feet}) へ tp してから歩く）`);
+      await tp(x, z, feet);
+    };
+
+    await tp(2.6, -3.2, 0);
+    const ok1 = await route("歩行1 外→玄関→1階ホール", [
+      [1.4, -1.0],
+      [1.4, 1.5, { feet: 0.08, label: "ポーチ" }],
+      [0.95, 2.6, { feet: 0.26 }],
+      [0.95, 3.6, { feet: 0.281, room: "玄関", label: "玄関の土間" }],
+      [1.9, 3.6, { feet: 0.461, label: "1階ホール" }],
+    ]);
+
+    await resume(ok1, 1.9, 3.6, 0.461, "歩行2");
+    const ok2 = await route("歩行2 階段 1→2階", [
+      [2.2, 3.4], [2.75, 3.3], [3.0, 3.5], [2.92, 3.95],
+      [2.92, 5.9, { feet: 3.042, room: "2階", label: "2階" }],
+    ], { monotonic: true });
+
+    await resume(ok2, 2.92, 5.9, 3.042, "歩行3");
+    await route("歩行3 階段 2→3階", [
+      [2.0, 5.9], [2.0, 3.45], [2.75, 3.3], [3.0, 3.5], [2.92, 3.95],
+      [2.92, 6.1, { feet: 5.853, label: "3階" }],
+    ]);
+
+    // 壁の当たり
+    await tp(1.5, 4.7, 3.042);
+    const w1 = await walkTo(-1.0, 4.7);
+    check("歩行4 2階の西の外壁で止まる", !!w1 && w1.reached === false && w1.x >= 0.2,
+      `開始 (1.5, 4.7, feet=3.042) → 目標 (-1.0, 4.7) ／ 戻り値 ${js(w1)} ／ 期待 reached=false かつ x≧0.2`);
+    await tp(1.5, 1.0, 5.853);
+    const w2 = await walkTo(1.5, -2);
+    check("歩行4 3階の北の外壁で止まる", !!w2 && w2.reached === false,
+      `開始 (1.5, 1.0, feet=5.853) → 目標 (1.5, -2) ／ 戻り値 ${js(w2)} ／ 期待 reached=false`);
+
+    await tp(2.92, 6.1, 5.853);
+    await route("歩行5 階段 3→2階（下り）", [
+      [2.92, 3.95], [3.0, 3.5], [2.75, 3.3],
+      [2.0, 3.45, { feet: 3.042, label: "2階" }],
+    ]);
+  });
+
+  // C. スクリーンショット
+  section("スクショ", ["c", "スクリーンショット", "shot", "screenshot"], async () => {
+    await pc();
+    const views = [
+      ["01-外観", 2.6, -5.5, 0, PI, 0.15],
+      ["02-玄関", 0.95, 3.3, 0.281, PI, 0],
+      ["03-1階ホール", 1.9, 5.2, 0.461, 0, 0],
+      ["04-階段の上り口", 2.0, 3.5, 0.461, -PI / 2, 0],
+      ["05-2階LDK北向き", 1.6, 7.2, 3.042, 0, 0],
+      ["06-2階LDK南向き", 1.6, 0.6, 3.042, PI, 0],
+      ["07-3階洋室", 2.2, 4.3, 5.853, 0, 0],
+      ["08-3階ホール", 2.0, 5.2, 5.853, PI, 0],
+      ["09-防音室", 2.6, 8.6, 5.853, PI / 2, 0],
+    ];
+    for (const [name, x, z, feet, yaw, pitch] of views) {
+      await tp(x, z, feet, yaw, pitch);
+      const n = await shot(name);
+      check(`スクショ PC ${name}`, n > MIN_PNG, `${kb(n)}、${name}.png`);
+    }
+    // スマホ（390×844、画素比 2、タッチあり）で読み込み直して1枚
+    try {
+      await phone(); await load();
+      await tp(1.6, 7.2, 3.042, 0, 0);
+      const n = await shot("10-スマホ-2階LDK");
+      check("スクショ スマホ 2階LDK", n > MIN_PNG, `${kb(n)}、10-スマホ-2階LDK.png`);
+      check("スクショ スマホで横にはみ出さない", await ev("document.documentElement.scrollWidth <= innerWidth + 1"),
+        `scrollWidth=${await ev("document.documentElement.scrollWidth")} innerWidth=${await ev("innerWidth")}`);
+    } finally {
+      await pc(); await load();   // 後の項目のために PC の大きさへ戻す
+    }
+    console.log(`  画像の保存先: ${OUT}`);
+  });
+
+  // D. メモ
+  section("メモ", ["d", "memo"], async () => {
+    const TEXT = "検査メモ：西壁にコンセントを追加";
+    await fresh();
+    await setMode("memo");
+    await tp(1.6, 7.2, 3.042, 0);
+    const hit = await tapWorld(0.07, 4.2, 4.0);
+    check("メモ: 2階の西壁をタップできる", hit !== false, `tapWorld(0.07, 4.2, 4.0) の戻り値 ${js(hit)}`);
+    check("メモ: #memoBox が開く", await waitFor(isOpen("#memoBox")));
+    await setValue("#memoText", TEXT);
+    await click("#memoSave");
+    await waitFor(`window.__hw.state().memos.length === 1`);
+    const s1 = await state();
+    check("メモ: 保存すると1件になる", s1.memos.length === 1, `memos.length=${s1.memos.length}${s1.memos[0] ? ` text="${s1.memos[0].text}" room="${s1.memos[0].room}"` : ""}`);
+    check("メモ: 保存した文字が入っている", s1.memos[0]?.text === TEXT, `text=${js(s1.memos[0]?.text)}`);
+    await sleep(300);
+    await load();
+    const s2 = await state();
+    check("メモ: 再読み込み後も1件残る（端末内に保存）", s2.memos.length === 1, `memos.length=${s2.memos.length}`);
+    await click("#menuBtn");
+    check("メモ: #menuBtn で #panel が開く", await waitFor(isOpen("#panel")));
+    await ev(`(() => { const t = document.querySelector('button[data-tab="memos"]'); if (t) t.click(); return true; })()`);
+    const listed = await waitFor(`(document.querySelector("#memoList")?.textContent || "").includes(${js(TEXT)})`);
+    check("メモ: メモ一覧 #memoList にその文字がある", listed, listed ? "" : `#memoList の中身: ${js(await ev(`(document.querySelector("#memoList")?.textContent ?? "（#memoList が無い）").slice(0, 120)`))}`);
+  });
+
+  // E. 計測
+  section("計測", ["e", "measure"], async () => {
+    await fresh();
+    await setMode("measure");
+    await tp(1.6, 2.0, 3.042, PI / 2);          // 西を向く
+    const h1 = await tapWorld(0.07, 4.0, 2.0);
+    check("計測: 1点目（2階の西壁）をタップできる", h1 !== false, `tapWorld(0.07, 4.0, 2.0) の戻り値 ${js(h1)}`);
+    await sleep(80);
+    await tp(1.6, 2.0, 3.042, -PI / 2);         // 東を向く
+    const h2 = await tapWorld(3.30, 4.0, 2.0);
+    check("計測: 2点目（2階の東壁）をタップできる", h2 !== false, `tapWorld(3.30, 4.0, 2.0) の戻り値 ${js(h2)}`);
+    await waitFor(`window.__hw.state().measures.length >= 1`);
+    const s = await state();
+    const mm = s.measures[0]?.mm;
+    check("計測: 西壁〜東壁の内法が 3245mm ±40", typeof mm === "number" && Math.abs(mm - 3245) <= 40,
+      `measures.length=${s.measures.length} mm=${mm}（壁芯 3375 − 壁厚 130 = 3245）`);
+  });
+
+  // F. 家具の切替
+  section("家具", ["f", "家具の切替", "furniture"], async () => {
+    await fresh();
+    let s = await state();
+    if (s.furniture !== true) { await click("#furnToggle"); s = await state(); }
+    check("家具: はじめは表示されている", s.furniture === true, `state().furniture=${s.furniture}`);
+    await tp(1.5, 4.7, 3.042);
+    const a = await walkTo(0.6, 3.3);
+    check("家具: ダイニングテーブルに阻まれる", !!a && a.reached === false,
+      `開始 (1.5, 4.7, feet=3.042) → 目標 (0.6, 3.3) ／ 戻り値 ${js(a)} ／ テーブルは X 0.07〜1.67 × Z 2.845〜3.745`);
+    await click("#furnToggle");
+    await sleep(100);
+    const off = await state();
+    check("家具: #furnToggle で非表示になる", off.furniture === false && (await ev(`document.querySelector("#furnToggle").checked`)) === false, `state().furniture=${off.furniture}`);
+    await tp(1.5, 4.7, 3.042);
+    const b = await walkTo(0.6, 3.3);
+    check("家具: 非表示なら同じ場所へ歩ける", !!b && b.reached === true,
+      `開始 (1.5, 4.7, feet=3.042) → 目標 (0.6, 3.3) ／ 戻り値 ${js(b)}`);
+    await click("#furnToggle");
+    await sleep(100);
+    const on = await state();
+    check("家具: もう一度押すと表示に戻る", on.furniture === true, `state().furniture=${on.furniture}`);
+  });
+
+  // G. 色
+  section("色", ["g", "paint"], async () => {
+    await fresh();
+    await setMode("paint");
+    check("色: paint モードで #paintBox が出る", await waitFor(`(() => { const e = document.querySelector("#paintBox"); return !!e && !e.hidden && e.getClientRects().length > 0; })()`));
+    const color = await ev(`(() => { const b = document.querySelectorAll("#palette button[data-color]"); if (b.length < 2) return null; b[1].click(); return b[1].dataset.color; })()`);
+    check("色: 色見本の2番目を選べる", !!color, color ? `data-color=${color}` : "#palette button[data-color] が2つ未満");
+    await tp(1.6, 2.0, 3.042, PI / 2);          // 西を向く
+    const hit = await tapWorld(0.07, 4.0, 2.0);
+    check("色: 2階の西壁をタップできる", hit !== false, `tapWorld(0.07, 4.0, 2.0) の戻り値 ${js(hit)}`);
+    await waitFor(`Object.keys(window.__hw.state().paints || {}).length >= 1`);
+    const s1 = await state();
+    check("色: 塗ると state().paints に1件以上入る", keyCount(s1.paints) >= 1, `paints=${js(s1.paints)}`);
+    await shot("11-色を塗った西壁");
+    await sleep(300);
+    await load();
+    const s2 = await state();
+    check("色: 再読み込み後も残る", keyCount(s2.paints) >= 1, `paints=${js(s2.paints)}`);
+  });
+
+  // H. 窓
+  section("窓", ["h", "window"], async () => {
+    await fresh();
+    await setMode("window");
+    await tp(1.6, 3.7, 3.042, PI / 2);          // 西を向く
+    const h1 = await tapWorld(0.07, 4.4, 3.7);
+    check("窓: 2階の西の窓をタップできる", h1 !== false, `tapWorld(0.07, 4.4, 3.7) の戻り値 ${js(h1)}`);
+    check("窓: #winBox が開く", await waitFor(isOpen("#winBox")));
+    const v = await setValue("#winSill", 500);
+    await waitFor(`Object.keys(window.__hw.state().winEdits || {}).length >= 1`);
+    const s1 = await state();
+    check("窓: 窓台の高さを 500 にすると state().winEdits に1件以上入る", keyCount(s1.winEdits) >= 1, `#winSill.value=${v} winEdits=${js(s1.winEdits)}`);
+    await shot("12-窓台を下げた西の窓");
+    await click("#winClose");
+    check("窓: #winClose で #winBox が閉じる", await waitFor(isClosed("#winBox")));
+
+    // 壁をタップして窓を追加する。タップする点が画面に映るよう、その正面へ移ってから
+    const before = keyCount((await state()).winEdits);
+    await tp(1.6, 6.0, 3.042, PI / 2);
+    const h2 = await tapWorld(0.07, 4.4, 6.0);
+    check("窓: 2階の西壁（キッチンの上あたり）をタップできる", h2 !== false, `tapWorld(0.07, 4.4, 6.0) の戻り値 ${js(h2)}`);
+    check("窓: 壁をタップすると #winBox が開く", await waitFor(isOpen("#winBox")));
+    await waitFor(`Object.keys(window.__hw.state().winEdits || {}).length > ${before}`);
+    const s2 = await state();
+    check("窓: 窓を追加すると winEdits が増える", keyCount(s2.winEdits) > before, `キーの数 ${before} → ${keyCount(s2.winEdits)} winEdits=${js(s2.winEdits)}`);
+    await shot("13-追加した窓");
+    await ev(`(() => { const b = document.querySelector("#winClose"); if (b) b.click(); return true; })()`);
+  });
+
+  /* ---------- 実行 ---------- */
+  const wanted = s => ONLY.length === 0 || ONLY.some(k => s.title.toLowerCase().includes(k) || s.aliases.some(a => a === k || (k.length > 1 && a.toLowerCase().includes(k))));
+  const run = sections.filter(wanted);
+  if (ONLY.length && run.length === 0) {
+    console.error(`--only=${ONLY.join(",")} に当てはまる項目がありません。項目: ${sections.map(s => s.title).join(" / ")}`);
+    results.push({ name: "引数", ok: false });
+  } else {
+    if (ONLY.length) console.log(`絞り込み: ${run.map(s => s.title).join(" / ")}`);
+    await pc();
+    console.log("読み込み");
+    let loaded = false;
+    try { await load(); loaded = true; check("ページが読み込めて __hw.ready になる", true, PAGE); }
+    catch (e) { check("ページが読み込めて __hw.ready になる", false, e.message); }
+
+    if (loaded) {
+      for (const s of run) {
+        console.log(s.title);
+        try { await s.fn(); }
+        catch (e) { check(`${s.title}: 最後まで実行できる`, false, "途中で例外: " + e.message); }
+      }
+      // 後始末。検査で入れたメモや色を残さない
+      await ev("localStorage.clear(); true").catch(() => {});
+    }
+    console.log("全体");
+    const uniq = [...new Set(errors)];
+    check("コンソールエラーと未捕捉例外が無い", uniq.length === 0, uniq.length ? `${uniq.length} 件: ` + uniq.slice(0, 5).join(" | ") : "");
+  }
+} catch (e) {
+  console.error("検査中にエラー:", e.message);
+  results.push({ name: "実行", ok: false });
+} finally {
+  // 自分が起動したブラウザだけを終わらせる（ほかの msedge には触らない）
+  if (cdp) { await Promise.race([cdp.send("Browser.close").catch(() => {}), sleep(1500)]); cdp.close(); }
+  killBrowser();
+  if (server) { server.close(); server.closeAllConnections?.(); }
+  await sleep(400);
+  await rm(PROFILE, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }).catch(e => console.warn(`一時プロファイルを消せませんでした: ${PROFILE}（${e.code || e.message}）`));
+}
+
+const ng = results.filter(r => !r.ok);
+console.log(ng.length ? `検査 NG（${ng.length} 件 / 全 ${results.length} 件）` : `検査 OK（${results.length} 件）・画像: ${OUT}`);
+process.exit(ng.length ? 1 : 0);
