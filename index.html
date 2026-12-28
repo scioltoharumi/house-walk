@@ -29,10 +29,10 @@
     .modes button { padding: 8px 7px; min-width: 36px; }
     #menuBtn { padding: 8px 9px; }
   }
-  .spots { position: fixed; left: 8px; top: calc(52px + env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 4px; }
+  .spots { position: fixed; left: calc(8px + env(safe-area-inset-left)); top: calc(52px + env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 4px; }
   .spots button { border: 0; background: var(--bg); border-radius: 8px; width: 44px; height: 36px; font-weight: 600; }
   .spots button.on { outline: 2px solid var(--accent); }
-  #map { position: fixed; right: 8px; top: calc(52px + env(safe-area-inset-top)); width: 104px; height: 245px;
+  #map { position: fixed; right: calc(8px + env(safe-area-inset-right)); top: calc(52px + env(safe-area-inset-top)); width: 104px; height: 245px;
     background: var(--bg); border-radius: 8px; touch-action: none; }
   #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
     background: rgba(255,255,255,.9); box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
@@ -43,6 +43,8 @@
     background: rgba(21,101,192,.92); color: #fff; padding: 6px 12px; border-radius: 6px; max-width: 60vw; text-align: center; pointer-events: none; }
   #stick { position: fixed; left: calc(18px + env(safe-area-inset-left)); bottom: calc(46px + env(safe-area-inset-bottom));
     width: 120px; height: 120px; border-radius: 50%; background: rgba(255,255,255,.28); border: 2px solid rgba(255,255,255,.7); touch-action: none; }
+  /* 高さが低い画面（横向きのスマホ）では、歩くための丸を階のボタンの右へずらす */
+  @media (max-height: 620px) { #stick { left: calc(64px + env(safe-area-inset-left)); } }
   #knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(255,255,255,.85); pointer-events: none; }
   .sheet { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(46px + env(safe-area-inset-bottom));
     width: min(440px, calc(100vw - 16px)); background: var(--bg); border-radius: 10px; padding: 10px 12px; box-shadow: 0 4px 18px rgba(0,0,0,.25); }
@@ -81,10 +83,13 @@
   .note { color: var(--sub); font-size: 13px; line-height: 1.55; }
   .set { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
   .set input[type=range] { flex: 1; }
+  .set select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; flex: 1; min-width: 0; }
+  .set > label:first-child:not(:only-child) { width: 3.2em; flex: none; color: var(--sub); }
+  .set output { width: 4.2em; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
   kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: #f5f6f7; font: inherit; font-size: 12px; }
   #ver { color: var(--sub); font-size: 12px; margin-top: 16px; }
   #toast { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); background: rgba(20,24,28,.85); color: #fff;
-    padding: 10px 16px; border-radius: 8px; max-width: 86vw; text-align: center; line-height: 1.6; pointer-events: none; transition: opacity .4s; }
+    padding: 10px 16px; border-radius: 8px; max-width: 86vw; text-align: center; line-height: 1.6; pointer-events: none; transition: opacity .4s; z-index: 50; }
   #toast.off { opacity: 0; }
 </style>
 </head>
@@ -187,6 +192,14 @@
     <p class="note" id="eyeNote"></p>
     <div class="set"><label><input type="checkbox" id="furnToggle"> 家具・家電を表示する</label></div>
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
+    <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
+    <h4>日当たり</h4>
+    <div class="set"><label for="hourRange">時刻</label><input type="range" id="hourRange" min="5" max="19" step="0.25"><output id="hourOut"></output></div>
+    <div class="set"><label for="seasonSel">季節</label><select id="seasonSel"><option value="summer">夏至（6月下旬）</option><option value="equinox">春分・秋分</option><option value="winter">冬至（12月下旬）</option></select></div>
+    <p class="note">太陽の向きと高さを、建設地の緯度で計算しています。影は「きれいに表示する」がオンのときに出ます。</p>
+    <h4>外壁と画質</h4>
+    <div class="set"><label for="sidingSel">外壁</label><select id="sidingSel"><option value="ceramic">窯業系サイディング（横張り・白系）</option><option value="metal">金属サイディング（縦張り・濃い灰色）</option><option value="stucco">塗り壁（白系）</option></select></div>
+    <div class="set"><label><input type="checkbox" id="qualityToggle"> きれいに表示する（影あり。動きが重いときはオフ）</label></div>
     <h4>操作</h4>
     <ul class="note">
       <li>PC：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> か矢印キーで歩く。<kbd>Shift</kbd> で速く歩く。マウスのドラッグで見回す。</li>
@@ -195,6 +208,7 @@
       <li>ドアは近づくと開く。</li>
       <li>「メモ」：場所をタップして気づきを書く。「計測」：2点をタップして距離を測る。「色」：色を選んで面をタップ。「窓」：窓をタップして動かす、壁をタップして窓を足す。</li>
       <li>メモ・色・窓の変更は、この端末のブラウザに保存される。ほかの端末には移らない。</li>
+      <li>設備・建具・家具の形は、普及グレードの寸法で仮に置いたもの。周辺の建物は、輪郭と高さだけが実際のデータで、壁や窓は飾り。</li>
     </ul>
     <h4>やり直し</h4>
     <div class="btns">

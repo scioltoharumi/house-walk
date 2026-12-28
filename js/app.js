@@ -1,90 +1,193 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
+import * as TEX from './tex.js';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
 } from './plan.js';
 
+// 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
+const optional = (p) => import(p).catch(() => null);
+const [wetMod, furnMod, siteMod] = await Promise.all([optional('./detail/wet.js'), optional('./detail/furniture.js'), optional('./site.js')]);
+const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
+const SITE = siteMod?.site || null;
+if (SITE) for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
+
 const E = T / 2;
 const STEP = 0.32;   // またげる段差の上限
 const R = 0.18;      // 体の半径
+const RAD = Math.PI / 180;
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const mm = (m) => Math.round(m * 1000);
 const fmt = (n) => n.toLocaleString('ja-JP');
+const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
+let storeWarned = false;
 const store = {
   get(k, d) { try { const v = localStorage.getItem('hw.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('hw.' + k, JSON.stringify(v)); } catch { /* 保存できない端末でも動かす */ } },
+  set(k, v) {
+    try { localStorage.setItem('hw.' + k, JSON.stringify(v)); }
+    catch { if (!storeWarned) { storeWarned = true; setTimeout(() => toast('この端末には保存できません。閉じると消えます', 4000), 0); } }
+  },
 };
 
 /* ---------- 保存する状態 ---------- */
-const settings = Object.assign({ height: 170, furniture: true, doorsOpen: false }, store.get('settings', {}));
+const settings = Object.assign({
+  height: 170, furniture: true, doorsOpen: false,
+  hour: 12, season: 'equinox', siding: 'ceramic', around: true,
+  quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
+}, store.get('settings', {}));
+settings.height = clamp(+settings.height || 170, 100, 195);
+settings.hour = clamp(+settings.hour || 12, 5, 19);
+if (!['summer', 'equinox', 'winter'].includes(settings.season)) settings.season = 'equinox';
+if (!['ceramic', 'metal', 'stucco'].includes(settings.siding)) settings.siding = 'ceramic';
+const saveSettings = () => store.set('settings', settings);
+
 let memos = store.get('memos', []);
-let paints = store.get('paints', {});
-let edits = store.get('edits', null);
-if (!Array.isArray(memos)) memos = [];
+memos = Array.isArray(memos) ? memos.filter((m) => m && typeof m.text === 'string' && isFinite(m.x + m.y + m.z + m.px + m.pz + m.pfeet)) : [];
+// 色は図面の版ごとに持つ（図面の壁の並びが変わると、番号がずれて別の壁に色が付くため）
+let paints = store.get('paints.' + PLAN_ID, null) || store.get('paints', {});
 if (!paints || typeof paints !== 'object' || Array.isArray(paints)) paints = {};
-if (!edits || edits.plan !== PLAN_ID || typeof edits.win !== 'object' || !Array.isArray(edits.added)) edits = { plan: PLAN_ID, win: {}, added: [] };
+const savePaints = () => store.set('paints.' + PLAN_ID, paints);
+let edits = store.get('edits', null);
+if (!edits || edits.plan !== PLAN_ID || !edits.win || typeof edits.win !== 'object' || !Array.isArray(edits.added)) edits = { plan: PLAN_ID, win: {}, added: [] };
+const okPanes = (p) => Array.isArray(p) && p.length > 0 && p.every((q) => Array.isArray(q) && isFinite(q[0] + q[1]));
+edits.added = edits.added.filter((a) => a && walls[a.wall] && isFinite(a.a + a.b) && okPanes(a.panes));
+for (const k of Object.keys(edits.win)) { const e = edits.win[k]; if (!e || !(e.del || (isFinite(e.a + e.b) && okPanes(e.panes)))) delete edits.win[k]; }
+const saveEdits = () => store.set('edits', edits);
 const measures = [];
 let mode = 'walk';
 
 /* ---------- three.js ---------- */
 const canvas = $('#view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xbfd9ee);
-const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 90);
+const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
-scene.add(new THREE.HemisphereLight(0xffffff, 0xe6e1d8, 2.0));
-scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-const sun = new THREE.DirectionalLight(0xffffff, 1.3); sun.position.set(3, 8, -4); scene.add(sun);
-const fill = new THREE.DirectionalLight(0xffffff, 0.6); fill.position.set(-4, 5, 6); scene.add(fill);
 
-const lam = (color, o = {}) => new THREE.MeshLambertMaterial({ color, ...o });
-const MAT = {
-  wall: lam(0xf3f0ea), ceil: lam(0xfbfbf8), wood: lam(0xc8a67c), tile: lam(0x9c9c98), bath: lam(0xdde5ea),
-  ground: lam(0x8f9a86), roof: lam(0x6a6e74), frame: lam(0x4a4f55), frameSel: lam(0xff8f00),
-  glass: lam(0x9fd0e8, { transparent: true, opacity: 0.28, depthWrite: false }),
-  door: lam(0xb08d68), cab: lam(0xe0dacd), white: lam(0xffffff), furn: lam(0x8fa3b5),
-  stair: lam(0xb9966c, { side: THREE.DoubleSide }),
+// 空（球の内側）と、その空を映した環境光
+const skyTex = TEX.sky();
+const skyDome = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 16), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, toneMapped: false }));
+scene.add(skyDome);
+{
+  const pm = new THREE.PMREMGenerator(renderer), s = new THREE.Scene();
+  // 映り込みと全体の明るさに使う空。室内が青くならないよう、見える空より白くする
+  const envTex = TEX.sky('#eef2f6', '#ffffff', '#efe9df', '#d9d0c2');
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(50, 24, 16), new THREE.MeshBasicMaterial({ map: envTex, color: 0xa8a8a8, side: THREE.BackSide })));   // 暗めにして、面の向きによる明るさの差を残す
+  scene.environment = pm.fromScene(s, 0.04).texture;
+  pm.dispose();
+}
+const hemi = new THREE.HemisphereLight(0xffffff, 0xd8d1c5, 1.2); scene.add(hemi);   // 下からの色は天井の明るさになる
+// 影を落とさない弱い光を2方向から当て、壁の向きごとに明るさを変える（白い面どうしの境目が見えるように）
+const fillA = new THREE.DirectionalLight(0xfff6ea, 0.8); fillA.position.set(-0.55, 0.5, -0.8);
+const fillB = new THREE.DirectionalLight(0xeaf1ff, 0.4); fillB.position.set(0.75, 0.3, 0.45);
+scene.add(fillA, fillB);
+const sun = new THREE.DirectionalLight(0xfff4e2, 3.0);
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.035;
+const sc = sun.shadow.camera; sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 160;
+scene.add(sun, sun.target);
+sun.target.position.set(W / 2, 3, D / 2);
+
+const std = (o) => new THREE.MeshStandardMaterial(o);
+const wallTex = TEX.wallpaper();
+const SIDING = {
+  ceramic: std({ map: TEX.sidingCeramic('#e4e0d7'), roughness: 0.9 }),
+  metal: std({ map: TEX.sidingMetal('#3b4046'), roughness: 0.45, metalness: 0.55 }),
+  stucco: std({ map: TEX.plain('#e9e4d8', 16, 2, 0.6), roughness: 1 }),
 };
+const MAT = {
+  wall: std({ map: wallTex, roughness: 0.95 }),
+  ceil: std({ map: wallTex, roughness: 0.95, color: 0xfcfcfa }),
+  wood: std({ map: TEX.flooring('#c8a379'), roughness: 0.5 }),
+  tile: std({ map: TEX.tiles('#a09f9a', 0.3), roughness: 0.75 }),
+  bath: std({ map: TEX.tiles('#c9d0d4', 0.1, '#aeb6ba'), roughness: 0.6 }),
+  ground: std({ map: TEX.plain('#8d8d89', 22, 2, 1.2), roughness: 1 }),
+  lot: std({ map: TEX.plain('#b9b6ad', 18, 2, 0.8), roughness: 1 }),
+  road: std({ map: TEX.plain('#55585c', 20, 2, 1.5), roughness: 1 }),
+  roof: std({ map: TEX.plain('#55595f', 10, 1, 1), roughness: 0.6, metalness: 0.4 }),
+  frame: std({ color: 0xf4f4f1, roughness: 0.5 }),
+  frameSel: std({ color: 0xff8f00, roughness: 0.5, emissive: 0x663300 }),
+  glass: std({ color: 0xbcd9e4, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.14, depthWrite: false, envMapIntensity: 0.6 }),
+  door: std({ map: TEX.woodgrain('#c9ae8c'), roughness: 0.6 }),
+  doorEnt: std({ map: TEX.woodgrain('#5a4636'), roughness: 0.5 }),
+  doorSound: std({ color: 0xe9e7e2, roughness: 0.6 }),
+  trim: std({ color: 0xf1efea, roughness: 0.6 }),
+  handle: std({ color: 0xd9dcdf, roughness: 0.25, metalness: 0.9 }),
+  dark: std({ color: 0x2b2d30, roughness: 0.6 }),
+  cab: std({ color: 0xe0dacd, roughness: 0.7 }), white: std({ color: 0xffffff, roughness: 0.4 }), furn: std({ color: 0x8fa3b5, roughness: 0.8 }),
+  stair: std({ map: TEX.woodgrain('#b99468'), roughness: 0.55, side: THREE.DoubleSide }),
+  rail: std({ map: TEX.woodgrain('#9a7550'), roughness: 0.5 }),
+};
+const FACADES = ['#d9d4c8', '#c7c2b8', '#e6e3dc', '#b9b1a4', '#a7adb3', '#d6c9b4', '#8f8a84'].map((c) => std({ map: TEX.facade(c), roughness: 0.9 }));
 const EDGE = new THREE.LineBasicMaterial({ color: 0x4d5560 });
 const paintCache = new Map();
 function matFor(color, double) {
   const k = color + (double ? 'd' : '');
-  if (!paintCache.has(k)) paintCache.set(k, lam(new THREE.Color(color), double ? { side: THREE.DoubleSide } : {}));
+  if (!paintCache.has(k)) paintCache.set(k, std({ color: new THREE.Color(color), map: wallTex, roughness: 0.9, side: double ? THREE.DoubleSide : THREE.FrontSide }));
   return paintCache.get(k);
 }
 
+/** 面に、実寸（メートル）で質感を貼るための座標を付ける */
+function worldUV(geo, ox, oy, oz) {
+  const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) + ox, y = p.getY(i) + oy, z = p.getZ(i) + oz;
+    if (Math.abs(n.getY(i)) > 0.5) uv.setXY(i, z, x);
+    else if (Math.abs(n.getX(i)) > 0.5) uv.setXY(i, z, y);
+    else uv.setXY(i, x, y);
+  }
+}
+
 /* ---------- 建物の組み立て ---------- */
-let world = null, furnGroup = null;
-let colliders = [], mapShapes = [[], [], []], doors = [], pickables = [];
+// 変わらないもの（床・階段・設備・家具・周辺）は1回だけ作り、窓を変えたときは壁だけ作り直す
+const world = new THREE.Group(); scene.add(world);
+const staticGroup = new THREE.Group(), furnGroup = new THREE.Group(), siteGroup = new THREE.Group();
+let wallGroup = new THREE.Group();
+world.add(staticGroup, wallGroup, siteGroup); staticGroup.add(furnGroup);
+const ST = { col: [], pick: [], map: [[], [], []] };   // 変わらないもの
+let WL = { col: [], pick: [], map: [[], [], []] };     // 壁
+let cur = ST, curParent = staticGroup;
+let colliders = [], pickables = [], doors = [];
 const doorAmt = {};      // 開き具合を作り直しのあとも保つ
 let selWin = null;       // 選択中の窓の id
+let shadowDirty = true;
 
 function box(x0, x1, y0, y1, z0, z1, mat, o = {}) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), mat);
-  m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  const geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
+  worldUV(geo, cx, cy, cz);
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(cx, cy, cz);
   Object.assign(m.userData, o.ud || {});
   m.userData.def = mat;
-  (o.parent || world).add(m);
-  if (o.pick !== false) pickables.push(m);
-  if (o.collide !== false) colliders.push({ x0, x1, y0, y1, z0, z1, g: o.g || 'fix' });
-  if (o.edges) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), EDGE));
+  m.castShadow = o.cast !== false; m.receiveShadow = o.receive !== false;
+  (o.parent || curParent).add(m);
+  if (o.pick !== false) cur.pick.push(m);
+  if (o.collide !== false) cur.col.push({ x0, x1, y0, y1, z0, z1, g: o.g || 'fix' });
+  if (o.edges) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), EDGE));
   return m;
 }
 
 function buildSlab(s, i) {
+  if (s.top === 'ground') {
+    // 地面は当たり判定だけ広く取り、見た目は周辺の作りに任せる
+    cur.col.push({ x0: -200, x1: 200, y0: s.y0, y1: s.y1, z0: -200, z1: 200, g: 'fix' });
+    return;
+  }
   const top = MAT[s.top] || MAT.wood;
-  const bottom = s.top === 'ground' ? MAT.ground : MAT.ceil;
-  const side = s.top === 'ground' ? MAT.ground : (s.top === 'tile' ? MAT.tile : MAT.wall);
-  const ud = { name: s.name };
-  if (s.top !== 'ground') { ud.paintKey = 's' + i; ud.faces = true; }
-  box(s.x0, s.x1, s.y0, s.y1, s.z0, s.z1, [side, side, top, bottom, side, side], { ud });
+  const side = s.top === 'tile' ? MAT.tile : siding();
+  const k = 0.001;   // 側面を 1mm 引っ込め、壁の面と同じ平面に重ならないようにする
+  const m = box(s.x0 + k, s.x1 - k, s.y0, s.y1, s.z0 + k, s.z1 - k, [side, side, top, MAT.ceil, side, side], { ud: { name: s.name, paintKey: 's' + i, faces: true, sidingFaces: s.top === 'tile' ? [] : [0, 1, 4, 5] }, collide: false });
+  cur.col.push({ x0: s.x0, x1: s.x1, y0: s.y0, y1: s.y1, z0: s.z0, z1: s.z1, g: 'fix' });
+  return m;
 }
+const siding = () => SIDING[settings.siding] || SIDING.ceramic;
 
 /** 図面の開口に、端末に保存した窓の変更を重ねたもの */
 function effOps(wi) {
@@ -112,21 +215,44 @@ function cutsOf(wi) {
   return [...new Set(cs)].sort((a, b) => a - b);
 }
 
+/** 外壁の、室内側の面の番号と外側の面の番号 */
+function wallFaces(w) {
+  const pos = w.dir === 'v' ? 0 : 4, neg = pos + 1;
+  if (!w.ext) return { inner: [pos, neg], outer: [] };
+  if (w.y0 === 0) return { inner: [], outer: [pos, neg] };
+  const innerPos = w.dir === 'v' ? w.at < W / 2 : w.at < D / 2;
+  return innerPos ? { inner: [pos], outer: [neg] } : { inner: [neg], outer: [pos] };
+}
+
 function buildWall(w, wi) {
   const L = w.L, fl = FL[L];
   const base = w.y0 !== undefined ? w.y0 : fl;
-  const top = L < 2 ? FL[L + 1] - 0.01 : fl + CH[L];
+  // 上の階に同じ位置の外壁があるときは、すき間なくつなぐ（階段の吹き抜けで外が見えないように）
+  const above = L < 2 && w.ext && walls.some((o) => o.L === L + 1 && o.ext && o.dir === w.dir && o.at === w.at && o.a <= w.a && o.b >= w.b);
+  const top = L < 2 ? FL[L + 1] - (above ? 0 : 0.01) : fl + CH[L];
   const cuts = cutsOf(wi);
   const secOf = (s) => cuts.filter((c) => c <= s).length;
+  const faces = wallFaces(w);
   const P = (s0, s1, y0, y1, mat, o) => (w.dir === 'v'
     ? box(w.at - o.half, w.at + o.half, y0, y1, s0, s1, mat, o)
     : box(s0, s1, y0, y1, w.at - o.half, w.at + o.half, mat, o));
   const piece = (s0, s1, y0, y1) => {
     if (s1 - s0 < 0.002 || y1 - y0 < 0.002) return;
     const sec = secOf((s0 + s1) / 2);
-    P(s0, s1, y0, y1, [MAT.wall, MAT.wall, MAT.wall, MAT.wall, MAT.wall, MAT.wall], {
-      half: E, ud: { name: w.name, wallIdx: wi, isWall: true, wallL: L, paintKey: `w${wi}s${sec}`, faces: true },
+    const mats = [0, 1, 2, 3, 4, 5].map((i) => (faces.inner.includes(i) ? MAT.wall : (w.ext ? siding() : MAT.wall)));
+    P(s0, s1, y0, y1, mats, {
+      half: E, ud: { name: w.name, wallIdx: wi, isWall: true, wallL: L, paintKey: `w${wi}s${sec}`, faces: true, sidingFaces: w.ext ? [0, 1, 2, 3, 4, 5].filter((i) => !faces.inner.includes(i)) : [] },
     });
+    // 巾木（床から立つ部分の、室内側だけ）
+    const b0 = Math.max(s0, w.baseFrom ?? -Infinity);   // baseFrom: 土間に面する部分には巾木を付けない
+    if (y0 <= fl + 0.002 && y1 > fl + 0.1 && w.y0 !== 0 && s1 - b0 > 0.01) {
+      for (const f of faces.inner) {
+        const sgn = f % 2 === 0 ? 1 : -1, c = w.at + sgn * (E + 0.004);
+        const o = { collide: false, pick: false, cast: false };
+        if (w.dir === 'v') box(c - 0.004, c + 0.004, fl, fl + 0.06, b0, s1, MAT.trim, o);
+        else box(b0, s1, fl, fl + 0.06, c - 0.004, c + 0.004, MAT.trim, o);
+      }
+    }
   };
   const solid = (s0, s1) => {
     if (s1 - s0 < 0.002) return;
@@ -134,19 +260,19 @@ function buildWall(w, wi) {
     for (let i = 0; i < pts.length - 1; i++) piece(pts[i], pts[i + 1], base, top);
     shape(L, 'wall', w, s0, s1, E);
   };
-  let cur = w.a - E;
+  let at = w.a - E + 0.001;   // 端の面は 1mm 引っ込める（直交する壁の面と重ならないように）
   for (const op of effOps(wi)) {
-    if (op.a < cur - 0.001 || op.b <= op.a) continue;   // 重なった開口は建てない
-    solid(cur, op.a);
+    if (op.a < at - 0.002 || op.b <= op.a) continue;   // 重なった開口は建てない
+    solid(at, op.a);
     if (op.kind === 'win') buildWindow(w, wi, op, base, top, piece, P);
     else buildDoor(w, wi, op, base, top, piece, P);
-    cur = op.b;
+    at = op.b;
   }
-  solid(cur, w.b + E);
+  solid(at, w.b + E - 0.001);
 }
 
 function shape(L, t, w, s0, s1, half) {
-  mapShapes[L].push(w.dir === 'v'
+  cur.map[L].push(w.dir === 'v'
     ? { t, x0: w.at - half, x1: w.at + half, z0: s0, z1: s1 }
     : { t, x0: s0, x1: s1, z0: w.at - half, z1: w.at + half });
 }
@@ -155,18 +281,20 @@ function buildWindow(w, wi, op, base, top, piece, P) {
   const fl = FL[w.L];
   const ud = { name: op.name || '窓', wallIdx: wi, opId: op.id, isWin: true };
   const fm = op.id === selWin ? MAT.frameSel : MAT.frame;
-  let cur = base;
+  let y = base;
   for (const [s, h] of [...op.panes].sort((p, q) => p[0] - q[0])) {
-    const y0 = Math.max(cur, fl + s), y1 = Math.min(top, fl + h);
+    const y0 = Math.max(y, fl + s), y1 = Math.min(top, fl + h);
     if (y1 - y0 < 0.05) continue;
-    piece(op.a, op.b, cur, y0);
-    P(op.a, op.b, y0, y1, MAT.glass, { half: 0.012, ud });
-    const f = 0.04, o = { half: 0.035, ud, collide: false };
+    piece(op.a, op.b, y, y0);
+    P(op.a, op.b, y0, y1, MAT.glass, { half: 0.008, ud, cast: false, receive: false });
+    const f = 0.045, o = { half: E + 0.012, ud, collide: false };
     P(op.a, op.b, y0, y0 + f, fm, o); P(op.a, op.b, y1 - f, y1, fm, o);
     P(op.a, op.a + f, y0, y1, fm, o); P(op.b - f, op.b, y0, y1, fm, o);
-    cur = y1;
+    // 幅が 1m 以上の窓は、引違いの召し合わせ（中央の縦桟）を入れる
+    if (op.b - op.a >= 1.0 && y1 - y0 > 0.5) { const c = (op.a + op.b) / 2; P(c - 0.025, c + 0.025, y0 + f, y1 - f, fm, { half: 0.025, ud, collide: false }); }
+    y = y1;
   }
-  piece(op.a, op.b, cur, top);
+  piece(op.a, op.b, y, top);
   shape(w.L, 'win', w, op.a, op.b, 0.03);
 }
 
@@ -176,16 +304,36 @@ function buildDoor(w, wi, op, base, top, piece, P) {
   if (sill > 0) piece(op.a, op.b, base, fl + sill);
   piece(op.a, op.b, fl + head, top);
   const y0 = fl + sill, hgt = head - sill - 0.01, width = op.b - op.a;
-  const ud = { name: op.name || 'ドア', paintKey: 'd' + op.id };
+  const nm = op.name || 'ドア';
+  const ent = nm.includes('玄関'), snd = nm.includes('防音'), pet = nm.includes('ペット');
+  const lm = ent ? MAT.doorEnt : snd ? MAT.doorSound : MAT.door, th = snd ? 0.05 : 0.036;
+  const ud = { name: nm, paintKey: 'd' + op.id };
+  // 枠（左右と上）
+  const fo = { half: E + 0.01, ud: { name: nm + 'の枠' }, collide: false };
+  P(op.a - 0.022, op.a, y0, y0 + hgt + 0.022, MAT.trim, fo); P(op.b, op.b + 0.022, y0, y0 + hgt + 0.022, MAT.trim, fo);
+  P(op.a, op.b, y0 + hgt, y0 + hgt + 0.022, MAT.trim, fo);
   const d = { id: op.id, L: w.L, parts: [], cx: w.dir === 'v' ? w.at : (op.a + op.b) / 2, cz: w.dir === 'v' ? (op.a + op.b) / 2 : w.at };
   const phi = (vx, vz) => Math.atan2(-vz, vx);
+  const part = (parent, sx, sy, sz, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
+  /** 扉1枚（幅 lw）。原点は丁番の下端、+x が扉の先 */
+  const makeLeaf = (lw) => {
+    const geo = new THREE.BoxGeometry(lw, hgt, th); worldUV(geo, 0, 0, 0);
+    const m = new THREE.Mesh(geo, lm);
+    m.position.set(lw / 2, hgt / 2, 0);
+    Object.assign(m.userData, ud, { def: lm });
+    m.castShadow = true; m.receiveShadow = true;
+    cur.pick.push(m);
+    const hy = clamp(1.0 - sill, 0.2, hgt - 0.1) - hgt / 2;
+    if (ent) { for (const s of [1, -1]) part(m, 0.03, Math.min(1.2, hgt * 0.6), 0.03, lw / 2 - 0.09, 0, s * (th / 2 + 0.03), MAT.handle); }
+    else if (op.type === 'slide') { for (const s of [1, -1]) part(m, 0.03, 0.16, 0.006, -lw / 2 + 0.06, hy, s * (th / 2 + 0.002), MAT.dark); }
+    else { for (const s of [1, -1]) { part(m, 0.02, 0.02, 0.05, lw / 2 - 0.06, hy, s * (th / 2 + 0.025), MAT.handle); part(m, 0.12, 0.02, 0.02, lw / 2 - 0.11, hy, s * (th / 2 + 0.05), MAT.handle); } }
+    if (pet && lw > 0.5) { for (const s of [1, -1]) part(m, 0.22, 0.26, 0.004, 0, -hgt / 2 + 0.2, s * (th / 2 + 0.002), MAT.dark); }
+    return m;
+  };
   const leaf = (hingeAt, closedDir, lw) => {
     const g = new THREE.Group();
     g.position.set(w.dir === 'v' ? w.at : hingeAt, y0, w.dir === 'v' ? hingeAt : w.at);
-    const m = new THREE.Mesh(new THREE.BoxGeometry(lw, hgt, 0.035), MAT.door);
-    m.position.set(lw / 2, hgt / 2, 0);
-    Object.assign(m.userData, ud, { def: MAT.door });
-    g.add(m); world.add(g); pickables.push(m);
+    g.add(makeLeaf(lw)); curParent.add(g);
     const pc = w.dir === 'v' ? phi(0, closedDir) : phi(closedDir, 0);
     const po = w.dir === 'v' ? phi(op.dir, 0) : phi(0, op.dir);
     let dp = po - pc; while (dp > Math.PI) dp -= 2 * Math.PI; while (dp < -Math.PI) dp += 2 * Math.PI;
@@ -194,28 +342,32 @@ function buildDoor(w, wi, op, base, top, piece, P) {
   if (op.type === 'hinge') leaf(op.hinge === 'a' ? op.a : op.b, op.hinge === 'a' ? 1 : -1, width);
   else if (op.type === 'double') { leaf(op.a, 1, width / 2); leaf(op.b, -1, width / 2); }
   else if (op.type === 'slide') {
-    const off = (op.side || 1) * (E + 0.025);
-    const m = w.dir === 'v'
-      ? box(w.at + off - 0.0175, w.at + off + 0.0175, y0, y0 + hgt, op.a, op.b, MAT.door, { ud, collide: false })
-      : box(op.a, op.b, y0, y0 + hgt, w.at + off - 0.0175, w.at + off + 0.0175, MAT.door, { ud, collide: false });
-    d.parts.push({ m, axis: w.dir === 'v' ? 'z' : 'x', home: (op.a + op.b) / 2, travel: (op.dir || 1) * (width - 0.03) });
+    const off = (op.side || 1) * (E + 0.03), dir = op.dir || 1;
+    const g = new THREE.Group();
+    // 引戸は、引く向きが扉の「元」側になるよう置く（取っ手は閉じる側の端）
+    g.position.set(w.dir === 'v' ? w.at + off : (dir > 0 ? op.b : op.a), y0, w.dir === 'v' ? (dir > 0 ? op.b : op.a) : w.at + off);
+    g.rotation.y = w.dir === 'v' ? phi(0, -dir) : phi(-dir, 0);
+    g.add(makeLeaf(width)); curParent.add(g);
+    d.parts.push({ g, axis: w.dir === 'v' ? 'z' : 'x', home: g.position[w.dir === 'v' ? 'z' : 'x'], travel: dir * (width - 0.03) });
   }
   doors.push(d);
   shape(w.L, 'door', w, op.a, op.b, 0.015);
 }
 
 function prism(tri, y0, y1, mat, ud) {
-  const [A, B, C] = tri, v = [];
-  const p = (q, y) => v.push(q[0], y, q[1]);
+  const [A, B, C] = tri, v = [], uv = [];
+  const p = (q, y, side) => { v.push(q[0], y, q[1]); uv.push(side ? q[0] + q[1] : q[1], side ? y : q[0]); };
   p(A, y1); p(C, y1); p(B, y1);
   p(A, y0); p(B, y0); p(C, y0);
-  for (const [s, e] of [[A, B], [B, C], [C, A]]) { p(s, y0); p(s, y1); p(e, y1); p(s, y0); p(e, y1); p(e, y0); }
+  for (const [s, e] of [[A, B], [B, C], [C, A]]) { p(s, y0, 1); p(s, y1, 1); p(e, y1, 1); p(s, y0, 1); p(e, y1, 1); p(e, y0, 1); }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, mat);
   Object.assign(m.userData, ud, { def: mat, doubleSide: true });
-  world.add(m); pickables.push(m);
+  m.castShadow = true; m.receiveShadow = true;
+  curParent.add(m); cur.pick.push(m);
   return m;
 }
 
@@ -232,10 +384,18 @@ function buildStair(s, si) {
   }
   for (let j = 0; j < s.n; j++) {
     const h = s.base + (winders + 1 + j) * s.r, z0 = pz + j * s.td;
-    box(STAIR.x0, STAIR.x1, h - s.r, h, z0, z0 + s.td, MAT.stair, { ud });
-    mapShapes[s.L].push({ t: 'stair', x0: STAIR.x0, x1: STAIR.x1, z0, z1: z0 + s.td });
+    box(STAIR.x0, STAIR.x1, h - s.r, h, z0, z0 + s.td, MAT.stair, { ud, g: 'stair' });
+    cur.map[s.L].push({ t: 'stair', x0: STAIR.x0, x1: STAIR.x1, z0, z1: z0 + s.td });
   }
-  mapShapes[s.L].push({ t: 'stair', x0: px, x1: px + S, z0: pz - S, z1: pz });
+  cur.map[s.L].push({ t: 'stair', x0: px, x1: px + S, z0: pz - S, z1: pz });
+  // 手すり（東の壁側。位置と高さは仮）
+  const a = new THREE.Vector3(W - E - 0.07, s.base + winders * s.r + 0.75, pz - 0.1);
+  const b = new THREE.Vector3(W - E - 0.07, s.top + 0.75, s.zEnd + 0.15);
+  const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, a.distanceTo(b), 12), MAT.rail);
+  rail.position.copy(a).lerp(b, 0.5);
+  rail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  rail.userData.name = '階段の手すり（位置は仮。高さは段の先から 750mm）'; rail.castShadow = true;
+  curParent.add(rail); cur.pick.push(rail);
 }
 
 /** 回り段の上にいるとき、その段の高さを返す */
@@ -248,15 +408,67 @@ function winderH(s, x, z) {
 
 function buildThing(f, i, isFurn) {
   const y0 = f.base !== undefined ? f.base : FL[f.L];
-  const mat = isFurn ? MAT.furn : (MAT[f.color] || MAT.cab);
-  box(f.x0, f.x1, y0, y0 + f.h, f.z0, f.z1, mat, {
-    ud: { name: f.name, paintKey: (isFurn ? 'u' : 'f') + i }, edges: true,
-    parent: isFurn ? furnGroup : world, g: isFurn ? 'furn' : 'fix',
-  });
-  mapShapes[f.L].push({ t: isFurn ? 'furn' : 'fix', x0: f.x0, x1: f.x1, z0: f.z0, z1: f.z1 });
+  const parent = isFurn ? furnGroup : staticGroup;
+  const g = isFurn ? 'furn' : 'fix';
+  const make = f.kind && detailOf(f);
+  let built = null;
+  if (make) { try { built = make({ ...f, y0 }); } catch (e) { console.warn('細かい形を作れなかったので箱で置きます: ' + f.name, e); } }
+  if (built) {
+    built.traverse((o) => {
+      if (!o.isMesh) return;
+      o.userData.name = o.userData.name || f.name;
+      o.castShadow = !o.material.transparent; o.receiveShadow = true;
+      cur.pick.push(o);
+    });
+    parent.add(built);
+    cur.col.push({ x0: f.x0, x1: f.x1, y0, y1: y0 + f.h, z0: f.z0, z1: f.z1, g });
+  } else {
+    const mat = isFurn ? MAT.furn : (MAT[f.color] || MAT.cab);
+    box(f.x0, f.x1, y0, y0 + f.h, f.z0, f.z1, mat, { ud: { name: f.name, paintKey: (isFurn ? 'u' : 'f') + i }, edges: true, parent, g });
+  }
+  cur.map[f.L].push({ t: isFurn ? 'furn' : 'fix', x0: f.x0, x1: f.x1, z0: f.z0, z1: f.z1 });
 }
 
+/* ---------- 周辺（地面・道路・近所の建物）---------- */
+function inPoly(x, z, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function flat(poly, y, mat, name) {
+  const sh = new THREE.Shape(poly.map(([x, z]) => new THREE.Vector2(x, -z)));
+  const geo = new THREE.ShapeGeometry(sh); geo.rotateX(-Math.PI / 2);
+  const p = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i));
+  const m = new THREE.Mesh(geo, mat); m.position.y = y; m.receiveShadow = true; m.userData.name = name;
+  return m;
+}
+function buildSite() {
+  const big = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), MAT.ground);
+  big.rotation.x = -Math.PI / 2; big.position.set(W / 2, -0.002, D / 2); big.receiveShadow = true; big.userData.name = '地面';
+  { const uv = big.geometry.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 400, uv.getY(i) * 400); }
+  world.add(big); ST.pick.push(big);
+  if (!SITE) return;
+  if (SITE.lot) { const m = flat(SITE.lot, 0.004, MAT.lot, '敷地'); world.add(m); ST.pick.push(m); }
+  for (const r of SITE.roads || []) { const m = flat(r.poly, 0.002, MAT.road, r.name || '道路'); siteGroup.add(m); ST.pick.push(m); }
+  (SITE.buildings || []).forEach((b, i) => {
+    const sh = new THREE.Shape(b.poly.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const geo = new THREE.ExtrudeGeometry(sh, { depth: b.h, bevelEnabled: false }); geo.rotateX(-Math.PI / 2);
+    const wallMat = b.color ? facadeFor(b.color) : FACADES[i % FACADES.length];
+    const m = new THREE.Mesh(geo, [MAT.roof, wallMat]);
+    m.castShadow = true; m.receiveShadow = true;
+    m.userData.name = b.name || `近所の建物（高さ約${Math.round(b.h)}m。形と高さは地図データから）`;
+    siteGroup.add(m); ST.pick.push(m);
+  });
+}
+const facadeCache = new Map();
+function facadeFor(color) { if (!facadeCache.has(color)) facadeCache.set(color, std({ map: TEX.facade(color), roughness: 0.9 })); return facadeCache.get(color); }
+
 function applyPaints() {
+  const sd = siding();
   for (const m of pickables) {
     const ud = m.userData;
     if (!ud.paintKey) continue;
@@ -264,34 +476,76 @@ function applyPaints() {
     if (Array.isArray(ud.def)) {
       m.material = ud.def.map((d, i) => {
         const c = (ud.faces && paints[ud.paintKey + '|' + i]) || all;
-        return c ? matFor(c) : d;
+        if (c) return matFor(c);
+        return ud.sidingFaces && ud.sidingFaces.includes(i) ? sd : d;
       });
     } else m.material = all ? matFor(all, ud.doubleSide) : ud.def;
   }
+  shadowDirty = true;
 }
 
-function buildAll() {
-  if (world) {
-    scene.remove(world);
-    world.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
-  }
-  world = new THREE.Group(); scene.add(world);
-  furnGroup = new THREE.Group(); furnGroup.visible = settings.furniture; world.add(furnGroup);
-  colliders = []; mapShapes = [[], [], []]; doors = []; pickables = [];
+function merge() {
+  colliders = ST.col.concat(WL.col);
+  pickables = ST.pick.concat(WL.pick);
+}
+const mapShapes = (L) => ST.map[L].concat(WL.map[L]);
+
+function buildStatic() {
+  cur = ST; curParent = staticGroup;
   slabs.forEach(buildSlab);
-  walls.forEach(buildWall);
   stairs.forEach(buildStair);
   fixtures.forEach((f, i) => buildThing(f, i, false));
   furniture.forEach((f, i) => buildThing(f, i, true));
-  applyPaints();
-  for (const d of doors) { d.amt = doorAmt[d.id] || 0; poseDoor(d); }
+  buildSite();
+  furnGroup.visible = settings.furniture;
+  siteGroup.visible = settings.around;
 }
+function buildWalls() {
+  world.remove(wallGroup);
+  wallGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  wallGroup = new THREE.Group(); world.add(wallGroup);
+  WL = { col: [], pick: [], map: [[], [], []] }; doors = [];
+  cur = WL; curParent = wallGroup;
+  walls.forEach(buildWall);
+  merge(); applyPaints();
+  for (const d of doors) { d.amt = doorAmt[d.id] || 0; poseDoor(d); }
+  shadowDirty = true;
+}
+let wallsQueued = false;
+/** 壁の作り直しを、1フレームに1回にまとめる */
+function queueWalls() { if (wallsQueued) return; wallsQueued = true; requestAnimationFrame(() => { wallsQueued = false; buildWalls(); }); }
 
 function poseDoor(d) {
   for (const p of d.parts) {
-    if (p.g) p.g.rotation.y = p.pc + p.dp * d.amt;
-    else p.m.position[p.axis] = p.home + p.travel * d.amt;
+    if (p.axis) p.g.position[p.axis] = p.home + p.travel * d.amt;
+    else p.g.rotation.y = p.pc + p.dp * d.amt;
   }
+}
+
+/* ---------- 太陽 ---------- */
+function updateSun() {
+  const lat = 35.77 * RAD, dec = { summer: 23.44, equinox: 0, winter: -23.44 }[settings.season] * RAD, H = (settings.hour - 12) * 15 * RAD;
+  const alt = Math.max(3 * RAD, Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H)));
+  const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat));   // 南から西回り
+  const east = -Math.cos(alt) * Math.sin(az), south = Math.cos(alt) * Math.cos(az);
+  const th = ((SITE && SITE.northDeg) || 0) * RAD;   // 図面の北が、真北から西へ回っている角度
+  const x = Math.cos(th) * east - Math.sin(th) * south, z = Math.sin(th) * east + Math.cos(th) * south;
+  sun.position.set(W / 2 + x * 80, 3 + Math.sin(alt) * 80, D / 2 + z * 80);
+  const low = clamp((alt / RAD - 3) / 25, 0, 1);
+  sun.intensity = 0.6 + 1.8 * low;
+  sun.color.setRGB(1, 0.86 + 0.1 * low, 0.68 + 0.24 * low);
+  hemi.intensity = 0.8 + 0.4 * low;
+  shadowDirty = true;
+}
+function applyQuality() {
+  const hi = settings.quality === 'high';
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, hi ? 2 : 1.5));
+  renderer.shadowMap.enabled = hi;
+  sun.castShadow = hi;
+  const size = hi ? (touch ? 2048 : 4096) : 512;
+  if (sun.shadow.mapSize.x !== size) { sun.shadow.mapSize.set(size, size); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+  scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+  shadowDirty = true; resize();
 }
 
 /* ---------- 歩行と当たり判定 ---------- */
@@ -314,10 +568,12 @@ function groundAt(x, z, feet) {
 }
 
 /** 足元が feet のとき、(x,z) に体が入らないなら true */
-function blocked(x, z, feet) {
+function blocked(x, z, feet, noFurn) {
   const lo = feet + STEP + 0.001, hi = feet + bodyH();
   for (const c of colliders) {
-    if (c.y1 <= lo || c.y0 >= hi || !active(c)) continue;
+    if (c.y1 <= lo || c.y0 >= hi || !active(c) || (noFurn && c.g === 'furn')) continue;
+    // 階段の段は、回り段と同じく中心の1点で調べる（体の半径で調べると、回り段の内側で先の段に引っ掛かる）
+    if (c.g === 'stair') { if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1) return true; continue; }
     const dx = x - clamp(x, c.x0, c.x1), dz = z - clamp(z, c.z0, c.z1);
     if (dx * dx + dz * dz < R * R) return true;
   }
@@ -325,18 +581,27 @@ function blocked(x, z, feet) {
     const h = winderH(s, x, z);
     if (h !== null && h > lo && h - s.r < hi) return true;
   }
+  if (SITE && settings.around && feet < 1) for (const b of SITE.buildings) if (x > b.bb[0] && x < b.bb[1] && z > b.bb[2] && z < b.bb[3] && inPoly(x, z, b.poly)) return true;
   return false;
 }
 
 function tryStep(nx, nz) {
   const g = groundAt(nx, nz, player.feet);
-  if (g === -Infinity || blocked(nx, nz, g)) return false;
+  if (g === -Infinity || g < player.feet - 0.6) return false;   // 0.6m を超える段差は下りない
+  if (blocked(nx, nz, g)) {
+    // 家具の中に立っているとき（家具を表示に戻した直後など）だけ、家具を無視して外へ歩ける。壁は通さない
+    const inFurn = blocked(player.x, player.z, player.feet) && !blocked(player.x, player.z, player.feet, true);
+    if (!inFurn || blocked(nx, nz, g, true)) return false;
+  }
   player.x = nx; player.z = nz; player.feet = g;
   return true;
 }
 /** 壁に当たったら、壁に沿って滑る */
 function moveBy(dx, dz) {
   if (tryStep(player.x + dx, player.z + dz)) return true;
+  // 1歩より狭い「通れない帯」は、少し先まで試してまたぐ（壁の厚みは 0.06m より十分に大きいので抜けない）
+  const d = Math.hypot(dx, dz);
+  if (d > 1e-6 && d < 0.06 && tryStep(player.x + (dx / d) * 0.06, player.z + (dz / d) * 0.06)) return true;
   let moved = false;
   if (Math.abs(dx) > 1e-6 && tryStep(player.x + dx, player.z)) moved = true;
   if (Math.abs(dz) > 1e-6 && tryStep(player.x, player.z + dz)) moved = true;
@@ -365,6 +630,7 @@ function syncCamera(snap) {
   camera.position.set(player.x, player.eyeY, player.z);
   camera.rotation.set(player.pitch, player.yaw, 0);
   camera.updateMatrixWorld(true);
+  skyDome.position.copy(camera.position);
 }
 function tp(x, z, feet, yaw, pitch) {
   player.x = x; player.z = z; player.feet = feet;
@@ -375,21 +641,22 @@ function tp(x, z, feet, yaw, pitch) {
 
 /* ---------- 入力 ---------- */
 const keys = new Set();
-const typing = () => /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName || '') && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox';
+const typing = () => { const a = document.activeElement; return !!a && /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName) && !['range', 'checkbox', 'color'].includes(a.type); };
+const onRange = () => document.activeElement?.type === 'range' || document.activeElement?.tagName === 'SELECT';
 addEventListener('keydown', (e) => {
-  if (typing()) return;
+  if (e.code === 'Escape') { closeSheets(); return; }
+  if (typing() || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code.startsWith('Arrow') && onRange()) return;   // スライダーの調整に矢印キーを使えるようにする
   keys.add(e.code);
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
-  if (e.code === 'Escape') closeSheets();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 
-const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 const stickEl = $('#stick'), knob = $('#knob');
 const stick = { id: null, x: 0, y: 0 };
 if (touch) stickEl.hidden = false;
-stickEl.addEventListener('pointerdown', (e) => { stick.id = e.pointerId; stickEl.setPointerCapture(e.pointerId); moveStick(e); e.preventDefault(); });
+stickEl.addEventListener('pointerdown', (e) => { if (stick.id !== null) return; stick.id = e.pointerId; stickEl.setPointerCapture(e.pointerId); moveStick(e); e.preventDefault(); });
 stickEl.addEventListener('pointermove', (e) => { if (e.pointerId === stick.id) moveStick(e); });
 const endStick = (e) => { if (e.pointerId !== stick.id) return; stick.id = null; stick.x = stick.y = 0; knob.style.transform = ''; };
 stickEl.addEventListener('pointerup', endStick); stickEl.addEventListener('pointercancel', endStick);
@@ -400,10 +667,15 @@ function moveStick(e) {
   stick.x = dx / max; stick.y = dy / max;
   knob.style.transform = `translate(${dx}px,${dy}px)`;
 }
+/** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
+function placeStick() {
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox'].map($).find((b) => !b.hidden);
+  stickEl.style.bottom = s ? `calc(${s.offsetHeight + 56}px + env(safe-area-inset-bottom))` : '';
+}
 
 const look = { id: null, x: 0, y: 0, sx: 0, sy: 0, t: 0, moved: false };
 canvas.addEventListener('pointerdown', (e) => {
-  if (look.id !== null) return;
+  if (look.id !== null || e.button > 0) return;
   if (document.activeElement && document.activeElement !== document.body && !$('#memoBox').contains(document.activeElement)) document.activeElement.blur();
   look.id = e.pointerId; look.x = look.sx = e.clientX; look.y = look.sy = e.clientY; look.t = performance.now(); look.moved = false;
   canvas.setPointerCapture(e.pointerId);
@@ -429,6 +701,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 /* ---------- タップした場所を調べる ---------- */
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
+const hiddenObj = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return true; return false; };
 function pick(cx, cy) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
@@ -436,10 +709,11 @@ function pick(cx, cy) {
   world.updateMatrixWorld(true);
   ray.setFromCamera(ndc, camera);
   const hits = ray.intersectObjects(pickables, false);
-  return hits.find((h) => !(h.object.parent === furnGroup && !furnGroup.visible)) || null;
+  return hits.find((h) => !hiddenObj(h.object)) || null;
 }
 function handleTap(cx, cy) {
   if (mode === 'walk') return;
+  if (mode === 'memo' && !$('#memoBox').hidden && $('#memoText').value.trim()) { toast('書きかけのメモがあります。保存するか、やめるを押してください', 3000); return; }
   const hit = pick(cx, cy);
   if (!hit) { toast('そこには何もありません'); return; }
   if (mode === 'memo') startMemo(hit);
@@ -450,23 +724,28 @@ function handleTap(cx, cy) {
 
 /* ---------- 印（メモのピン・計測の線）---------- */
 const marks = new THREE.Group(); scene.add(marks);
-const pinMat = new THREE.MeshBasicMaterial({ color: 0xe53935 });
+const pinMat = new THREE.MeshBasicMaterial({ color: 0xe53935, toneMapped: false });
 const pinGeo = new THREE.SphereGeometry(0.045, 16, 12);
-const dotMat = new THREE.MeshBasicMaterial({ color: 0x1565c0, depthTest: false });
+const dotMat = new THREE.MeshBasicMaterial({ color: 0x1565c0, depthTest: false, toneMapped: false });
 const dotGeo = new THREE.SphereGeometry(0.025, 12, 8);
-const lineMat = new THREE.LineBasicMaterial({ color: 0x1565c0, depthTest: false });
+const lineMat = new THREE.LineBasicMaterial({ color: 0x1565c0, depthTest: false, toneMapped: false });
 function textSprite(text) {
   const c = document.createElement('canvas'); c.width = 320; c.height = 80;
   const g = c.getContext('2d');
   g.fillStyle = 'rgba(21,101,192,.95)'; g.fillRect(0, 0, 320, 80);
   g.fillStyle = '#fff'; g.font = 'bold 44px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(text, 160, 42);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, toneMapped: false }));
   sp.scale.set(0.44, 0.11, 1); sp.renderOrder = 10;
   return sp;
 }
 function redrawMarks() {
-  for (const o of [...marks.children]) { marks.remove(o); if (o.material?.map) o.material.map.dispose(); if (o.isLine) o.geometry.dispose(); }
+  for (const o of [...marks.children]) {
+    marks.remove(o);
+    if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); }
+    if (o.isLine) o.geometry.dispose();
+  }
   for (const m of memos) { const s = new THREE.Mesh(pinGeo, pinMat); s.position.set(m.x, m.y, m.z); marks.add(s); }
   const dot = (p) => { const s = new THREE.Mesh(dotGeo, dotMat); s.position.copy(p); s.renderOrder = 9; marks.add(s); };
   for (const q of measures) {
@@ -481,25 +760,28 @@ function redrawMarks() {
 let pendingMemo = null;
 function startMemo(hit) {
   const p = hit.point;
+  const keep = $('#memoBox').hidden ? '' : $('#memoText').value;   // 書きかけの文字は残す
   pendingMemo = {
     x: p.x, y: p.y, z: p.z, on: hit.object.userData.name || '', room: roomAt(p.x, p.y, p.z),
     px: player.x, pz: player.z, pfeet: player.feet, pyaw: player.yaw, ppitch: player.pitch,
   };
   $('#memoWhere').textContent = `メモ：${pendingMemo.room}${pendingMemo.on ? '／' + pendingMemo.on : ''}`;
-  $('#memoText').value = '';
+  $('#memoText').value = keep;
   $('#memoBox').hidden = false;
+  placeStick();
   $('#memoText').focus();
 }
+function endMemo() { pendingMemo = null; $('#memoBox').hidden = true; $('#memoText').blur(); placeStick(); }
 $('#memoSave').addEventListener('click', () => {
   const text = $('#memoText').value.trim();
   if (!pendingMemo) return;
   if (!text) { toast('メモの内容を書いてください'); return; }
   memos.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text, t: new Date().toISOString(), ...pendingMemo });
   store.set('memos', memos);
-  pendingMemo = null; $('#memoBox').hidden = true; $('#memoText').blur();
+  $('#memoText').value = ''; endMemo();
   redrawMarks(); renderMemoList(); toast('メモを保存しました');
 });
-$('#memoCancel').addEventListener('click', () => { pendingMemo = null; $('#memoBox').hidden = true; $('#memoText').blur(); });
+$('#memoCancel').addEventListener('click', () => { $('#memoText').value = ''; endMemo(); });
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -522,10 +804,11 @@ function renderMemoList() {
 }
 /** 取り消せない操作は、同じボタンを2回押して実行する */
 function twice(btn, fn) {
-  if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; fn(); return; }
+  if (btn.dataset.armed) { disarm(btn); fn(); return; }
   btn.dataset.armed = '1'; btn.dataset.label = btn.textContent; btn.textContent = 'もう一度押すと実行';
-  setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }, 3000);
+  setTimeout(() => disarm(btn), 3000);
 }
+function disarm(btn) { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = btn.dataset.label; } }
 
 /* ---------- 計測 ---------- */
 let measureA = null;
@@ -555,7 +838,7 @@ function paintHit(hit) {
   if (!ud.paintKey) { toast(ud.isWin ? '窓には色を塗れません' : 'ここには色を塗れません'); return; }
   const key = ud.paintKey + '|' + (ud.faces ? hit.face.materialIndex : '*');
   if (paintColor === null) { delete paints[key]; delete paints[ud.paintKey + '|*']; } else paints[key] = paintColor;
-  store.set('paints', paints); applyPaints();
+  savePaints(); applyPaints();
 }
 $('#paintFloorAll').addEventListener('click', () => {
   if (paintColor === null) { toast('先に色を選んでください'); return; }
@@ -563,23 +846,23 @@ $('#paintFloorAll').addEventListener('click', () => {
   for (const m of pickables) {
     const ud = m.userData;
     if (!ud.isWall || ud.wallL !== L) continue;
-    for (const i of (walls[ud.wallIdx].dir === 'v' ? [0, 1] : [4, 5])) paints[ud.paintKey + '|' + i] = paintColor;
+    for (const i of wallFaces(walls[ud.wallIdx]).inner) paints[ud.paintKey + '|' + i] = paintColor;
   }
-  store.set('paints', paints); applyPaints(); toast(`${L + 1}階の壁を塗りました`);
+  savePaints(); applyPaints(); toast(`${L + 1}階の室内の壁を塗りました`);
 });
-$('#paintReset').addEventListener('click', (e) => twice(e.currentTarget, () => { paints = {}; store.set('paints', paints); applyPaints(); }));
+$('#paintReset').addEventListener('click', (e) => twice(e.currentTarget, () => { paints = {}; savePaints(); applyPaints(); }));
 
 /* ---------- 窓 ---------- */
 const findOp = (id) => { for (let wi = 0; wi < walls.length; wi++) { const op = effOps(wi).find((o) => o.id === id); if (op) return { wi, w: walls[wi], op }; } return null; };
-const saveEdits = () => store.set('edits', edits);
-/** 窓が動ける範囲（同じ壁のほかの開口と壁の端のあいだ） */
+/** 窓が動ける範囲（同じ壁のほかの開口・直交する壁・壁の端のあいだ） */
 function gapFor(wi, id, center) {
   const w = walls[wi];
   let lo = w.a + E + 0.03, hi = w.b - E - 0.03;
-  for (const o of effOps(wi)) {
-    if (o.id === id) continue;
-    if (center > o.a - 0.05 && center < o.b + 0.05) return null;
-    if (o.b <= center) lo = Math.max(lo, o.b + 0.05); else hi = Math.min(hi, o.a - 0.05);
+  // 直交する壁は、その面まで（余白を足すと、図面の脱衣室の窓が範囲の外になる）
+  const stops = effOps(wi).filter((o) => o.id !== id).map((o) => [o.a - 0.05, o.b + 0.05]).concat(cutsOf(wi).map((c) => [c - E, c + E]));
+  for (const [a, b] of stops) {
+    if (center > a && center < b) return null;
+    if (b <= center) lo = Math.max(lo, b); else hi = Math.min(hi, a);
   }
   return { lo, hi };
 }
@@ -588,8 +871,11 @@ function windowTap(hit) {
   if (ud.isWin) { selectWin(ud.opId); return; }
   if (!ud.isWall) { toast('窓をタップすると動かせます。壁をタップすると窓を足せます'); return; }
   const wi = ud.wallIdx, w = walls[wi];
-  if (w.y0 !== undefined) { toast('この壁には窓を足せません'); return; }
+  if (w.y0 === 0 || w.y0 > FL[w.L]) { toast('この壁には窓を足せません'); return; }
   const s = w.dir === 'v' ? hit.point.z : hit.point.x;
+  // 窓の上下の壁をタップしたときは、その窓を選ぶ
+  const over = effOps(wi).find((o) => o.kind === 'win' && s > o.a - 0.05 && s < o.b + 0.05);
+  if (over) { selectWin(over.id); return; }
   const gap = gapFor(wi, null, s);
   if (!gap || gap.hi - gap.lo < 0.25) { toast('ここには窓を足す幅がありません'); return; }
   const width = Math.min(0.6, gap.hi - gap.lo);
@@ -600,56 +886,66 @@ function windowTap(hit) {
   saveEdits(); selectWin(id);
 }
 function selectWin(id) {
-  selWin = id; buildAll();
-  const f = findOp(id); if (!f) { $('#winBox').hidden = true; selWin = null; return; }
-  const { w, op } = f, len = w.b - w.a, pane = op.panes[op.panes.length - 1];
+  disarm($('#winDelete'));
+  selWin = id; buildWalls();
+  const f = findOp(id); if (!f) { $('#winBox').hidden = true; selWin = null; placeStick(); return; }
+  const { w, op } = f, len = w.b - w.a;
   $('#winTitle').textContent = `${op.name || '窓'}（${w.name}）`;
   $('#winPosLabel').textContent = w.dir === 'v' ? '北からの位置' : '西からの位置';
-  const set = (sel, min, max, v) => { const r = $(sel); r.min = min; r.max = max; r.value = v; };
-  set('#winPos', 0, mm(len), mm((op.a + op.b) / 2 - w.a));
-  set('#winWidth', 200, Math.min(3400, mm(len)), mm(op.b - op.a));
-  set('#winSill', 0, mm(CH[w.L]) - 200, mm(pane[0]));
-  set('#winHeight', 200, mm(CH[w.L]), mm(pane[1] - pane[0]));
+  const set = (sel, min, max) => { const r = $(sel); r.min = min; r.max = max; };
+  set('#winPos', 0, mm(len)); set('#winWidth', 200, Math.min(3400, mm(len)));
+  set('#winSill', 0, mm(CH[w.L]) - 200); set('#winHeight', 200, mm(CH[w.L]));
   $('#winRevert').hidden = !!op.added;
   $('#winBox').hidden = false;
-  showWinOut();
+  showWin(); placeStick();
 }
-function showWinOut() {
+/** 窓の実際の値を、スライダーと数字に書き戻す。skip は操作中のスライダー */
+function showWin(skip) {
   const f = selWin && findOp(selWin); if (!f) return;
   const { w, op } = f, pane = op.panes[op.panes.length - 1];
+  const vals = { winPos: mm((op.a + op.b) / 2 - w.a), winWidth: mm(op.b - op.a), winSill: mm(pane[0]), winHeight: mm(pane[1] - pane[0]) };
+  for (const k of Object.keys(vals)) if (k !== skip) $('#' + k).value = vals[k];
   $('#winPosOut').textContent = `${fmt(mm(op.a - w.a))}〜${fmt(mm(op.b - w.a))}`;
   $('#winWidthOut').textContent = fmt(mm(op.b - op.a)) + ' mm';
   $('#winSillOut').textContent = fmt(mm(pane[0])) + ' mm';
   $('#winHeightOut').textContent = `${fmt(mm(pane[1] - pane[0]))} mm`;
 }
-function applyWinInputs() {
+function applyWinInput(e) {
   const f = selWin && findOp(selWin); if (!f) return;
-  const { wi, w, op } = f;
+  const { wi, w, op } = f, p0 = op.panes[op.panes.length - 1];
   const gap = gapFor(wi, op.id, (op.a + op.b) / 2); if (!gap) return;
-  const width = clamp(+$('#winWidth').value / 1000, 0.2, gap.hi - gap.lo);
-  const c = clamp(w.a + +$('#winPos').value / 1000, gap.lo + width / 2, gap.hi - width / 2);
+  // 動かしたスライダーの値だけを読む（ほかの3本は 10mm 刻みに丸められているので使わない）
+  const v = { winPos: (op.a + op.b) / 2 - w.a, winWidth: op.b - op.a, winSill: p0[0], winHeight: p0[1] - p0[0] };
+  v[e.target.id] = +e.target.value / 1000;
+  const width = clamp(v.winWidth, 0.2, gap.hi - gap.lo);
+  const c = clamp(w.a + v.winPos, gap.lo + width / 2, gap.hi - width / 2);
   const panes = op.panes.map((p) => [...p]), last = panes.length - 1;
   const minSill = last > 0 ? panes[last - 1][1] + 0.05 : 0;
-  const sill = clamp(+$('#winSill').value / 1000, minSill, CH[w.L] - 0.2);
-  const hgt = clamp(+$('#winHeight').value / 1000, 0.2, CH[w.L] - sill);
+  const sill = clamp(v.winSill, minSill, CH[w.L] - 0.2);
+  const hgt = clamp(v.winHeight, 0.2, CH[w.L] - sill);
   panes[last] = [sill, sill + hgt];
   const rec = { a: c - width / 2, b: c + width / 2, panes };
   if (op.added) Object.assign(edits.added.find((a) => a.id === op.id), rec); else edits.win[op.id] = rec;
-  saveEdits(); buildAll(); showWinOut();
+  showWin(e.target.id); queueWalls();
 }
-for (const id of ['#winPos', '#winWidth', '#winSill', '#winHeight']) $(id).addEventListener('input', applyWinInputs);
-function closeWin() { $('#winBox').hidden = true; if (selWin) { selWin = null; buildAll(); } renderWinList(); }
+for (const id of ['#winPos', '#winWidth', '#winSill', '#winHeight']) { $(id).addEventListener('input', applyWinInput); $(id).addEventListener('change', () => { saveEdits(); showWin(); }); }
+function closeWin() { disarm($('#winDelete')); $('#winBox').hidden = true; saveEdits(); if (selWin) { selWin = null; buildWalls(); } renderWinList(); placeStick(); }
 $('#winClose').addEventListener('click', closeWin);
 $('#winDelete').addEventListener('click', (e) => twice(e.currentTarget, () => {
   const f = selWin && findOp(selWin); if (!f) return;
   if (f.op.added) edits.added = edits.added.filter((a) => a.id !== selWin); else edits.win[selWin] = { del: true };
-  saveEdits(); closeWin();
+  closeWin();
 }));
-$('#winRevert').addEventListener('click', () => { if (!selWin) return; delete edits.win[selWin]; saveEdits(); selectWin(selWin); });
-$('#winResetAll').addEventListener('click', (e) => twice(e.currentTarget, () => { edits = { plan: PLAN_ID, win: {}, added: [] }; saveEdits(); selWin = null; $('#winBox').hidden = true; buildAll(); renderWinList(); }));
+$('#winRevert').addEventListener('click', () => {
+  const f = selWin && findOp(selWin); if (!f || f.op.added) return;
+  const o = f.w.ops[+selWin.slice(selWin.indexOf('o') + 1)];
+  if (effOps(f.wi).some((p) => p.id !== selWin && p.a < o.b + 0.05 && p.b > o.a - 0.05)) { toast('元の位置にほかの窓があります。先にその窓を動かすか消してください', 3500); return; }
+  delete edits.win[selWin]; saveEdits(); selectWin(selWin);
+});
+$('#winResetAll').addEventListener('click', (e) => twice(e.currentTarget, () => { edits = { plan: PLAN_ID, win: {}, added: [] }; saveEdits(); selWin = null; $('#winBox').hidden = true; buildWalls(); renderWinList(); placeStick(); }));
 
 function winChangeLines() {
-  const lines = [];
+  const lines = [], ids = [];   // ids: 消した窓の id（一覧に「図面に戻す」を出す）
   const desc = (w, o) => {
     const from = w.dir === 'v' ? '北端' : '西端';
     const ps = [...o.panes].sort((p, q) => p[0] - q[0]).map((p) => `床から ${fmt(mm(p[0]))}〜${fmt(mm(p[1]))}mm`).join(' と ');
@@ -657,18 +953,30 @@ function winChangeLines() {
   };
   walls.forEach((w, wi) => {
     (w.ops || []).forEach((op, oi) => {
-      const e = edits.win[`w${wi}o${oi}`]; if (!e || op.kind !== 'win') return;
+      const id = `w${wi}o${oi}`, e = edits.win[id]; if (!e || op.kind !== 'win') return;
+      ids.push(e.del ? id : null);
       lines.push(e.del ? `【削除】${op.name}（${w.name}）` : `【変更】${op.name}（${w.name}）：${desc(w, e)}。図面は ${desc(w, op)}`);
     });
-    edits.added.filter((a) => a.wall === wi).forEach((a) => lines.push(`【追加】${w.name}：${desc(w, a)}`));
+    edits.added.filter((a) => a.wall === wi).forEach((a) => { lines.push(`【追加】${w.name}：${desc(w, a)}`); ids.push(null); });
   });
+  lines.ids = ids;
   return lines;
 }
 function renderWinList() {
   const box = $('#winList'); box.textContent = '';
   const lines = winChangeLines();
   if (!lines.length) { box.textContent = '窓は図面のままです。'; return; }
-  const ul = el('ul'); lines.forEach((l) => ul.append(el('li', {}, l))); box.append(ul);
+  const ul = el('ul');
+  lines.forEach((l, i) => {
+    const li = el('li', {}, l), id = lines.ids[i];
+    if (id) li.append(' ', el('button', { class: 'btn', onclick: () => {
+      const m = /^w(\d+)o(\d+)$/.exec(id), o = walls[+m[1]].ops[+m[2]];
+      if (effOps(+m[1]).some((p) => p.a < o.b + 0.05 && p.b > o.a - 0.05)) { toast('元の位置にほかの窓があります。先にその窓を動かすか消してください', 3500); return; }
+      delete edits.win[id]; saveEdits(); buildWalls(); renderWinList();
+    } }, '図面に戻す'));
+    ul.append(li);
+  });
+  box.append(ul);
 }
 
 /* ---------- 書き出し ---------- */
@@ -688,8 +996,10 @@ async function copyText(text) {
   try { await navigator.clipboard.writeText(text); toast('コピーしました'); }
   catch {
     const ta = el('textarea'); ta.value = text; document.body.append(ta); ta.select();
-    try { document.execCommand('copy'); toast('コピーしました'); } catch { toast('コピーできませんでした'); }
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* 下で知らせる */ }
     ta.remove();
+    toast(ok ? 'コピーしました' : 'コピーできませんでした。「テキストで保存」を使ってください', 3500);
   }
 }
 $('#exportCopy').addEventListener('click', () => copyText(exportText()));
@@ -706,14 +1016,9 @@ function toast(text, ms = 2200) {
   const t = $('#toast'); t.textContent = text; t.classList.remove('off');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('off'), ms);
 }
-const HINTS = {
-  memo: 'メモを付けたい場所をタップ',
-  measure: '',
-  paint: '',
-  window: '窓をタップ：動かす／壁をタップ：窓を足す',
-};
+const HINTS = { memo: 'メモを付けたい場所をタップ', window: '窓をタップ：動かす／壁をタップ：窓を足す' };
 function closeSheets() {
-  $('#memoBox').hidden = true; pendingMemo = null;
+  if (!$('#memoBox').hidden) endMemo();
   if (!$('#winBox').hidden) closeWin();
 }
 function setMode(m) {
@@ -724,8 +1029,7 @@ function setMode(m) {
   $('#measureBox').hidden = m !== 'measure';
   $('#paintBox').hidden = m !== 'paint';
   $('#hint').hidden = !HINTS[m]; $('#hint').textContent = HINTS[m] || '';
-  $('#stick').style.bottom = (m === 'measure' || m === 'paint') ? 'calc(190px + env(safe-area-inset-bottom))' : '';
-  redrawMarks();
+  placeStick(); redrawMarks();
 }
 $$('#modes button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 $$('#spots button').forEach((b) => b.addEventListener('click', () => { const s = spots[+b.dataset.spot]; tp(s.x, s.z, s.feet, s.yaw, 0); }));
@@ -745,23 +1049,39 @@ function showSettings() {
   $('#eyeNote').textContent = `目の高さは床から ${Math.round(eyeH() * 100)} cm。頭がつかえる場所（階段の下など）は通れません。`;
   $('#furnToggle').checked = settings.furniture;
   $('#doorToggle').checked = settings.doorsOpen;
+  $('#hourRange').value = settings.hour;
+  const hh = Math.floor(settings.hour), mi = Math.round((settings.hour - hh) * 60);
+  $('#hourOut').textContent = `${hh}:${String(mi).padStart(2, '0')}`;
+  $('#seasonSel').value = settings.season;
+  $('#sidingSel').value = settings.siding;
+  $('#qualityToggle').checked = settings.quality === 'high';
+  $('#aroundToggle').checked = settings.around;
+  $('#aroundRow').hidden = !SITE;
 }
-$('#heightRange').addEventListener('input', (e) => { settings.height = +e.target.value; store.set('settings', settings); showSettings(); });
-$('#furnToggle').addEventListener('change', (e) => { settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; store.set('settings', settings); });
-$('#doorToggle').addEventListener('change', (e) => { settings.doorsOpen = e.target.checked; store.set('settings', settings); });
+$('#heightRange').addEventListener('input', (e) => { settings.height = +e.target.value; saveSettings(); showSettings(); });
+$('#furnToggle').addEventListener('change', (e) => {
+  settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true;
+});
+$('#doorToggle').addEventListener('change', (e) => { settings.doorsOpen = e.target.checked; saveSettings(); });
+$('#hourRange').addEventListener('input', (e) => { settings.hour = +e.target.value; saveSettings(); showSettings(); updateSun(); });
+$('#seasonSel').addEventListener('change', (e) => { settings.season = e.target.value; saveSettings(); updateSun(); });
+$('#sidingSel').addEventListener('change', (e) => { settings.siding = e.target.value; saveSettings(); applyPaints(); });
+$('#qualityToggle').addEventListener('change', (e) => { settings.quality = e.target.checked ? 'high' : 'light'; saveSettings(); applyQuality(); });
+$('#aroundToggle').addEventListener('change', (e) => { settings.around = e.target.checked; siteGroup.visible = settings.around; saveSettings(); shadowDirty = true; });
 
 /* ---------- 小さい間取り図 ---------- */
 const mapEl = $('#map'), mctx = mapEl.getContext('2d');
 const MAP = { x0: -0.8, z0: -1.0, w: 5.0, h: 11.8 };
 function drawMap() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2), cw = mapEl.clientWidth, ch = mapEl.clientHeight;
-  if (mapEl.width !== cw * dpr) { mapEl.width = cw * dpr; mapEl.height = ch * dpr; }
-  const k = (cw * dpr) / MAP.w, X = (x) => (x - MAP.x0) * k, Z = (z) => (z - MAP.z0) * k;
-  const g = mctx; g.clearRect(0, 0, mapEl.width, mapEl.height);
+  const pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
+  if (mapEl.width !== pw || mapEl.height !== ph) { mapEl.width = pw; mapEl.height = ph; }
+  const k = pw / MAP.w, X = (x) => (x - MAP.x0) * k, Z = (z) => (z - MAP.z0) * k;
+  const g = mctx; g.clearRect(0, 0, pw, ph);
   const L = levelOf(player.feet);
   const rect = (s) => g.fillRect(X(s.x0), Z(s.z0), Math.max(1, (s.x1 - s.x0) * k), Math.max(1, (s.z1 - s.z0) * k));
   g.fillStyle = '#f4f1ea'; g.fillRect(X(0), Z(L === 0 ? 3.025 : 0), W * k, (L === 0 ? D - 3.025 : D) * k);
-  for (const s of mapShapes[L]) {
+  for (const s of mapShapes(L)) {
     if (s.t === 'furn' && !settings.furniture) continue;
     if (s.t === 'stair') { g.strokeStyle = '#a9a39a'; g.lineWidth = 1; g.strokeRect(X(s.x0), Z(s.z0), (s.x1 - s.x0) * k, (s.z1 - s.z0) * k); continue; }
     if (s.t === 'door') continue;
@@ -781,21 +1101,38 @@ mapEl.addEventListener('pointerdown', (e) => {
   const L = levelOf(player.feet);
   const inside = x > 0 && x < W && z > (L === 0 ? 3.025 : 0) && z < D;
   const from = inside ? FL[L] + 0.05 : (L === 0 ? 0.3 : null);
-  if (from === null) { toast('その場所には立てません'); return; }
-  const gnd = groundAt(x, z, from);
-  if (gnd === -Infinity || blocked(x, z, gnd)) { toast('その場所には立てません'); return; }
+  const no = () => toast('その場所には立てません');
+  if (from === null) { no(); return; }
+  // 階段は、表示中の階から上がる段を移動先にする（下の階の段や階段の下へ移らないように）
+  let gnd = -Infinity;
+  const s = inside ? stairs.find((q) => q.L === L) : null;
+  if (s) {
+    const wh = winderH(s, x, z);
+    if (wh !== null) gnd = wh;
+    else if (x >= STAIR.x0 && x <= STAIR.x1 && z >= STAIR.pz && z < s.zEnd) gnd = s.base + (STAIR.winders + 1 + Math.min(s.n - 1, Math.floor((z - STAIR.pz) / s.td))) * s.r;
+  }
+  if (gnd === -Infinity) {
+    gnd = groundAt(x, z, from);
+    if (inside && L > 0 && gnd !== -Infinity && levelOf(gnd) !== L) gnd = -Infinity;
+  }
+  if (gnd === -Infinity || blocked(x, z, gnd)) { no(); return; }
   tp(x, z, gnd);
   e.preventDefault();
 });
 
 /* ---------- 毎フレーム ---------- */
 function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
+  const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h; camera.updateProjectionMatrix();
 }
-addEventListener('resize', resize);
+addEventListener('resize', () => { resize(); placeStick(); });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { resize(); placeStick(); });
 
+function draw() {
+  if (shadowDirty && renderer.shadowMap.enabled) { renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
+  renderer.render(scene, camera);
+}
 let last = performance.now(), slow = 0;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -819,17 +1156,18 @@ function frame(now) {
   for (const d of doors) {
     const near = settings.doorsOpen || (d.L === L && Math.hypot(player.x - d.cx, player.z - d.cz) < 1.35);
     const a = d.amt + ((near ? 1 : 0) - d.amt) * Math.min(1, dt * 6);
-    if (Math.abs(a - d.amt) > 1e-4) { d.amt = a; doorAmt[d.id] = a; poseDoor(d); }
+    if (Math.abs(a - d.amt) > 1e-4) { d.amt = a; doorAmt[d.id] = a; poseDoor(d); shadowDirty = true; }
   }
   syncCamera();
-  renderer.render(scene, camera);
+  draw();
   slow += dt;
   if (slow > 0.12) { slow = 0; updateHud(); }
   requestAnimationFrame(frame);
 }
 function updateHud() {
-  $('#room').textContent = roomName();
-  const L = levelOf(player.feet), out = roomName() === '外';
+  const name = roomName();
+  $('#room').textContent = name;
+  const L = levelOf(player.feet), out = name === '外';
   $$('#spots button').forEach((b) => b.classList.toggle('on', +b.dataset.spot === (out ? 0 : L + 1)));
   drawMap();
   const r = canvas.getBoundingClientRect();
@@ -839,10 +1177,12 @@ function updateHud() {
 }
 
 /* ---------- 起動 ---------- */
-buildAll();
-resize();
+buildStatic();
+buildWalls();
+applyQuality();
+updateSun();
 renderPalette(); renderChecks(); showSettings(); renderMemoList(); redrawMarks();
-$('#ver').textContent = `${VERSION}／図面 2026-12-23 版`;
+$('#ver').textContent = `${VERSION}／図面 2026-12-23 版` + (SITE && SITE.credit ? `／${SITE.credit}` : '');
 tp(spots[0].x, spots[0].z, spots[0].feet, spots[0].yaw, 0);
 setMode('walk');
 toast(touch ? '左下の丸で歩く・画面をなぞって見回す' : 'W A S D キーで歩く・ドラッグで見回す', 5000);
@@ -868,9 +1208,11 @@ window.__hw = {
   state: () => ({
     mode, memos, measures: measures.map((q) => ({ mm: q.mm })), paints,
     winEdits: { ...edits.win, ...Object.fromEntries(edits.added.map((a) => [a.id, a])) },
-    furniture: settings.furniture, height: settings.height,
+    furniture: settings.furniture, height: settings.height, settings: { ...settings },
+    counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
   setMode,
+  set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'quality') applyQuality(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; updateSun(); },
   tapWorld(x, y, z) {
     syncCamera(true);
     const v = new THREE.Vector3(x, y, z).project(camera);
@@ -879,6 +1221,6 @@ window.__hw = {
     handleTap(r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height);
     return true;
   },
-  render() { syncCamera(true); renderer.render(scene, camera); },
+  render() { syncCamera(true); if (wallsQueued) { wallsQueued = false; buildWalls(); } shadowDirty = true; draw(); },
   groundAt, blocked,
 };

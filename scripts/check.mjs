@@ -506,9 +506,9 @@ try {
 
     // 壁をタップして窓を追加する。タップする点が画面に映るよう、その正面へ移ってから
     const before = keyCount((await state()).winEdits);
-    await tp(1.6, 6.0, 3.042, PI / 2);
-    const h2 = await tapWorld(0.07, 4.4, 6.0);
-    check("窓: 2階の西壁（キッチンの上あたり）をタップできる", h2 !== false, `tapWorld(0.07, 4.4, 6.0) の戻り値 ${js(h2)}`);
+    await tp(1.6, 1.5, 3.042, PI / 2);
+    const h2 = await tapWorld(0.07, 4.4, 1.5);
+    check("窓: 2階の西壁（LDK の北寄り）をタップできる", h2 !== false, `tapWorld(0.07, 4.4, 1.5) の戻り値 ${js(h2)}`);
     check("窓: 壁をタップすると #winBox が開く", await waitFor(isOpen("#winBox")));
     await waitFor(`Object.keys(window.__hw.state().winEdits || {}).length > ${before}`);
     const s2 = await state();
