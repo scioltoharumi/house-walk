@@ -430,13 +430,13 @@ try {
   section("計測", ["e", "measure"], async () => {
     await fresh();
     await setMode("measure");
-    await tp(1.6, 2.0, 3.042, PI / 2);          // 西を向く
-    const h1 = await tapWorld(0.07, 4.0, 2.0);
-    check("計測: 1点目（2階の西壁）をタップできる", h1 !== false, `tapWorld(0.07, 4.0, 2.0) の戻り値 ${js(h1)}`);
+    await tp(1.6, 2.0, 3.042, PI / 2, -0.3);    // 西を向き、少し見下ろす（窓の下の壁を画面に入れる）
+    const h1 = await tapWorld(0.07, 3.8, 2.0);
+    check("計測: 1点目（2階の西壁）をタップできる", h1 !== false, `tapWorld(0.07, 3.8, 2.0) の戻り値 ${js(h1)}`);
     await sleep(80);
-    await tp(1.6, 2.0, 3.042, -PI / 2);         // 東を向く
-    const h2 = await tapWorld(3.30, 4.0, 2.0);
-    check("計測: 2点目（2階の東壁）をタップできる", h2 !== false, `tapWorld(3.30, 4.0, 2.0) の戻り値 ${js(h2)}`);
+    await tp(1.6, 2.0, 3.042, -PI / 2, -0.3);   // 東を向く
+    const h2 = await tapWorld(3.30, 3.8, 2.0);
+    check("計測: 2点目（2階の東壁）をタップできる", h2 !== false, `tapWorld(3.30, 3.8, 2.0) の戻り値 ${js(h2)}`);
     await waitFor(`window.__hw.state().measures.length >= 1`);
     const s = await state();
     const mm = s.measures[0]?.mm;
@@ -475,9 +475,9 @@ try {
     check("色: paint モードで #paintBox が出る", await waitFor(`(() => { const e = document.querySelector("#paintBox"); return !!e && !e.hidden && e.getClientRects().length > 0; })()`));
     const color = await ev(`(() => { const b = document.querySelectorAll("#palette button[data-color]"); if (b.length < 2) return null; b[1].click(); return b[1].dataset.color; })()`);
     check("色: 色見本の2番目を選べる", !!color, color ? `data-color=${color}` : "#palette button[data-color] が2つ未満");
-    await tp(1.6, 2.0, 3.042, PI / 2);          // 西を向く
-    const hit = await tapWorld(0.07, 4.0, 2.0);
-    check("色: 2階の西壁をタップできる", hit !== false, `tapWorld(0.07, 4.0, 2.0) の戻り値 ${js(hit)}`);
+    await tp(1.6, 2.0, 3.042, PI / 2, -0.3);    // 西を向き、少し見下ろす（窓の下の壁を画面に入れる）
+    const hit = await tapWorld(0.07, 3.8, 2.0);
+    check("色: 2階の西壁をタップできる", hit !== false, `tapWorld(0.07, 3.8, 2.0) の戻り値 ${js(hit)}`);
     await waitFor(`Object.keys(window.__hw.state().paints || {}).length >= 1`);
     const s1 = await state();
     check("色: 塗ると state().paints に1件以上入る", keyCount(s1.paints) >= 1, `paints=${js(s1.paints)}`);

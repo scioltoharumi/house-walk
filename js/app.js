@@ -36,7 +36,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', around: true, fov: 70,
+  hour: 12, season: 'equinox', siding: 'ceramic', around: true, fov: 70, panini: true,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -777,6 +777,7 @@ const hiddenObj = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) retu
 function pick(cx, cy) {
   const r = canvas.getBoundingClientRect();
   ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+  scrToCam(ndc);
   syncCamera();
   world.updateMatrixWorld(true);
   ray.setFromCamera(ndc, camera);
@@ -1129,11 +1130,13 @@ function showSettings() {
   $('#sidingSel').value = settings.siding;
   $('#qualityToggle').checked = settings.quality === 'high';
   $('#fovRange').value = settings.fov; $('#fovOut').textContent = settings.fov + '°';
+  $('#panToggle').checked = !!settings.panini;
   $('#aroundToggle').checked = settings.around;
   $('#aroundRow').hidden = !SITE;
 }
 $('#heightRange').addEventListener('input', (e) => { settings.height = +e.target.value; saveSettings(); showSettings(); });
 $('#fovRange').addEventListener('input', (e) => { settings.fov = +e.target.value; saveSettings(); showSettings(); resize(); });
+$('#panToggle').addEventListener('change', (e) => { settings.panini = e.target.checked; saveSettings(); resize(); });
 $('#furnToggle').addEventListener('change', (e) => {
   settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true;
 });
@@ -1228,6 +1231,69 @@ function overTap(cx, cy) {
   tp(x, z, g);
 }
 
+/* ---------- 端の引き伸ばしを抑える映し方 ----------
+   平らな画面に広い角度をそのまま映すと、同じ物でも画面の端では横に 1/cos² 倍（左右50°で約2.4倍）に伸びる。
+   いったん別の面に描き、横方向だけ円筒に沿って映し直す（Panini 投影）。縦の線はまっすぐのまま、端の伸びが約1.2倍に収まる。
+   描く範囲（camera の画角）は変えない。画面の中央が少し大きくなり、上下が少し切れる。 */
+const pan = { on: false, d: 1, tanM: 1, xM: 1, rt: null, ok: renderer.capabilities.isWebGL2, scene: new THREE.Scene(), cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1) };
+pan.mat = new THREE.ShaderMaterial({
+  uniforms: { tMap: { value: null }, d: { value: 1 }, xM: { value: 1 }, tanM: { value: 1 }, asp: { value: 1 } },
+  vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform sampler2D tMap; uniform float d, xM, tanM, asp; varying vec2 vP;
+    void main(){
+      float x = vP.x * xM, y = vP.y * xM / asp;
+      float k = x / (d + 1.0), k2 = k * k;
+      float c = (-k2 * d + sqrt(1.0 + k2 * (1.0 - d * d))) / (k2 + 1.0);
+      float S = (d + 1.0) / (d + c);
+      vec2 r = vec2(k * (d + c) / c, y / (S * c));
+      gl_FragColor = vec4(texture2D(tMap, r / vec2(tanM, tanM / asp) * 0.5 + 0.5).rgb, 1.0);
+    }`,
+  depthTest: false, depthWrite: false, toneMapped: false,
+});
+pan.scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pan.mat));
+function panUpdate() {
+  const tanM = Math.tan(camera.fov * RAD / 2) * camera.aspect, phi = Math.atan(tanM);
+  pan.tanM = tanM; pan.xM = (pan.d + 1) * Math.sin(phi) / (pan.d + Math.cos(phi));
+  pan.on = !!settings.panini && pan.ok && !overhead && tanM / pan.xM > 1.05;   // 縦持ちなど左右の角度が小さいとき（およそ50°以下）は差が出ないので使わない
+  if (!pan.on && pan.rt) { pan.rt.dispose(); pan.rt = null; }                  // 使わない間は描く面のメモリを返す
+}
+canvas.addEventListener('webglcontextlost', () => { pan.ok = false; pan.on = false; });   // メモリ不足などで描画が止まったら、次からは通常の映し方にする
+// 画面上の位置（-1〜1）→ カメラの位置（-1〜1）。タップした場所を調べるときに使う
+function scrToCam(v) {
+  if (!pan.on) return v;
+  const a = camera.aspect, d = pan.d, x = v.x * pan.xM, y = v.y * pan.xM / a, k = x / (d + 1), k2 = k * k;
+  const c = (-k2 * d + Math.sqrt(1 + k2 * (1 - d * d))) / (k2 + 1), S = (d + 1) / (d + c);
+  v.x = k * (d + c) / c / pan.tanM; v.y = y / (S * c) / (pan.tanM / a);
+  return v;
+}
+// カメラの位置 → 画面上の位置
+function camToScr(v) {
+  if (!pan.on) return v;
+  const a = camera.aspect, d = pan.d, rx = v.x * pan.tanM, ry = v.y * pan.tanM / a;
+  const c = 1 / Math.sqrt(1 + rx * rx), S = (d + 1) / (d + c);
+  v.x = S * rx * c / pan.xM; v.y = S * ry * c * a / pan.xM;
+  return v;
+}
+const panSize = new THREE.Vector2();
+function panTarget() {
+  renderer.getDrawingBufferSize(panSize);
+  // 中央が拡大されるぶん細かく描く。軽い表示のときは等倍
+  const ss = settings.quality === 'high' ? Math.min(1.35, pan.tanM / pan.xM) : 1;
+  const lim = Math.min(4096, renderer.capabilities.maxTextureSize);
+  const k = Math.min(ss, lim / panSize.x, lim / panSize.y, Math.max(1, Math.sqrt(4.2e6 / (panSize.x * panSize.y))));   // 4K などの大きい画面で面が数百MBにならないよう、約420万画素までにする
+  const w = Math.max(2, Math.round(panSize.x * k)), h = Math.max(2, Math.round(panSize.y * k));
+  if (!pan.rt) {
+    pan.rt = new THREE.WebGLRenderTarget(w, h, { samples: 4, depthBuffer: true });
+    pan.rt.isXRRenderTarget = true;                       // この面にも画面と同じ明るさ・色の変換をかけて描く（three.js は画面と XR の面だけに変換をかける）
+    pan.rt.texture.colorSpace = THREE.SRGBColorSpace;
+    pan.rt.texture.internalFormat = 'RGBA8';              // 指定しないと表示用の面だけ SRGB8_ALPHA8 になり、形式の違いでマルチサンプルの転写が失敗して真っ黒になる
+    pan.rt.texture.generateMipmaps = false;
+    pan.mat.uniforms.tMap.value = pan.rt.texture;
+  } else if (pan.rt.width !== w || pan.rt.height !== h) pan.rt.setSize(w, h);
+  const u = pan.mat.uniforms;
+  u.d.value = pan.d; u.xM.value = pan.xM; u.tanM.value = pan.tanM; u.asp.value = camera.aspect;
+}
+
 /* ---------- 毎フレーム ---------- */
 function resize() {
   const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
@@ -1236,12 +1302,21 @@ function resize() {
   const asp = w / h;
   camera.fov = overhead ? 40 : asp > 1 ? 2 * Math.atan(Math.tan(settings.fov * RAD / 2) / asp) / RAD : settings.fov;
   camera.aspect = w / h; camera.updateProjectionMatrix();
+  panUpdate();
 }
 addEventListener('resize', () => { resize(); placeStick(); });
 if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { resize(); placeStick(); });
 
 function draw() {
   if (shadowDirty && renderer.shadowMap.enabled) { renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
+  if (pan.on) {
+    try {
+      panTarget();
+      renderer.setRenderTarget(pan.rt); renderer.render(scene, camera);
+      renderer.setRenderTarget(null); renderer.render(pan.scene, pan.cam);
+      return;
+    } catch (err) { pan.ok = false; pan.on = false; renderer.setRenderTarget(null); console.warn('端の伸びを抑える表示を使えません', err); }
+  }
   renderer.render(scene, camera);
 }
 let last = performance.now(), slow = 0;
@@ -1322,16 +1397,18 @@ window.__hw = {
     mode, memos, measures: measures.map((q) => ({ mm: q.mm })), paints,
     winEdits: { ...edits.win, ...Object.fromEntries(edits.added.map((a) => [a.id, a])) },
     furniture: settings.furniture, height: settings.height, settings: { ...settings },
-    overhead, viewL, eyeAboveFloor: Math.round((camera.position.y - player.feet) * 1000), fov: camera.fov,
+    overhead, viewL, eyeAboveFloor: Math.round((camera.position.y - player.feet) * 1000), fov: camera.fov, pan: pan.on,
     hidden: [staticGroup, wallGroup].reduce((n, g) => n + g.children.filter((o) => !o.visible).length, 0),
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
   setMode, over: setOverhead, orbit,
-  set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'quality') applyQuality(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; updateSun(); },
+  set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; updateSun(); },
   tapWorld(x, y, z) {
     syncCamera(true);
     const v = new THREE.Vector3(x, y, z).project(camera);
     if (v.z < -1 || v.z > 1 || Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return false;
+    camToScr(v);
+    if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1) return false;
     const r = canvas.getBoundingClientRect();
     handleTap(r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height);
     return true;

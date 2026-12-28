@@ -195,7 +195,9 @@
     <div class="set"><label for="heightRange">身長</label><input type="range" id="heightRange" min="100" max="195" step="1"><output id="heightOut"></output></div>
     <p class="note" id="eyeNote"></p>
     <div class="set"><label for="fovRange">画角</label><input type="range" id="fovRange" min="50" max="100" step="5"><output id="fovOut"></output></div>
-    <p class="note">画面の長い辺に入る角度です。広くすると見える範囲が増えますが、見回すときに画面の端が伸びて魚眼のように見え、部屋が実際より広く感じます。狭くすると、物の大きさの感じが実物に近づきます。</p>
+    <p class="note">画面の長い辺に入る角度です。広くすると見える範囲が増え、部屋が実際より広く感じます。狭くすると、物の大きさの感じが実物に近づきます。</p>
+    <div class="set"><label><input type="checkbox" id="panToggle"> 画面の端で物が伸びないようにする</label></div>
+    <p class="note">オフにすると、同じ物でも画面の端では横に伸びて大きく見えます（画角100°で約2倍）。オンでは左右の端の伸びを抑える代わりに、床や天井の横の線が画面の端でわずかに曲がって見えます。上下の端の伸びは残ります。スマホを縦に持ったときは使われません。</p>
     <div class="set"><label><input type="checkbox" id="furnToggle"> 家具・家電を表示する</label></div>
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
     <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
