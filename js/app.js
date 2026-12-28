@@ -36,11 +36,12 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', around: true,
+  hour: 12, season: 'equinox', siding: 'ceramic', around: true, fov: 70,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
 settings.hour = clamp(+settings.hour || 12, 5, 19);
+settings.fov = clamp(+settings.fov || 70, 50, 100);
 if (!['summer', 'equinox', 'winter'].includes(settings.season)) settings.season = 'equinox';
 if (!['ceramic', 'metal', 'stucco'].includes(settings.siding)) settings.siding = 'ceramic';
 const saveSettings = () => store.set('settings', settings);
@@ -147,7 +148,8 @@ function worldUV(geo, ox, oy, oz) {
 /* ---------- 建物の組み立て ---------- */
 // 変わらないもの（床・階段・設備・家具・周辺）は1回だけ作り、窓を変えたときは壁だけ作り直す
 const world = new THREE.Group(); scene.add(world);
-const staticGroup = new THREE.Group(), furnGroup = new THREE.Group(), siteGroup = new THREE.Group();
+const staticGroup = new THREE.Group(), furnGroup = new THREE.Group(), siteGroup = new THREE.Group(), bldgGroup = new THREE.Group();
+siteGroup.add(bldgGroup);
 let wallGroup = new THREE.Group();
 world.add(staticGroup, wallGroup, siteGroup); staticGroup.add(furnGroup);
 const ST = { col: [], pick: [], map: [[], [], []] };   // 変わらないもの
@@ -157,6 +159,9 @@ let colliders = [], pickables = [], doors = [];
 const doorAmt = {};      // 開き具合を作り直しのあとも保つ
 let selWin = null;       // 選択中の窓の id
 let shadowDirty = true;
+// 俯瞰（上から見る）。viewL: 見せる階（0〜2。3 は屋根まで全部）。curLv: いま作っている物の階
+let overhead = false, viewL = 3, curLv = 0;
+const orbit = { az: 0.6, pol: 0.7, dist: 17 };
 
 function box(x0, x1, y0, y1, z0, z1, mat, o = {}) {
   const geo = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
@@ -166,6 +171,7 @@ function box(x0, x1, y0, y1, z0, z1, mat, o = {}) {
   m.position.set(cx, cy, cz);
   Object.assign(m.userData, o.ud || {});
   m.userData.def = mat;
+  m.userData.lv = curLv;
   m.castShadow = o.cast !== false; m.receiveShadow = o.receive !== false;
   (o.parent || curParent).add(m);
   if (o.pick !== false) cur.pick.push(m);
@@ -180,6 +186,8 @@ function buildSlab(s, i) {
     cur.col.push({ x0: -200, x1: 200, y0: s.y0, y1: s.y1, z0: -200, z1: 200, g: 'fix' });
     return;
   }
+  // 床は「その面を床にする階」に属する（上の階の床＝下の階の天井は、下の階を見るときに隠す）
+  curLv = s.top === 'roof' ? 3 : s.y1 > FL[2] - 0.01 ? 2 : s.y1 > FL[1] - 0.01 ? 1 : 0;
   const top = MAT[s.top] || MAT.wood;
   const side = s.top === 'tile' ? MAT.tile : siding();
   const k = 0.001;   // 側面を 1mm 引っ込め、壁の面と同じ平面に重ならないようにする
@@ -226,6 +234,7 @@ function wallFaces(w) {
 
 function buildWall(w, wi) {
   const L = w.L, fl = FL[L];
+  curLv = L;
   const base = w.y0 !== undefined ? w.y0 : fl;
   // 上の階に同じ位置の外壁があるときは、すき間なくつなぐ（階段の吹き抜けで外が見えないように）
   const above = L < 2 && w.ext && walls.some((o) => o.L === L + 1 && o.ext && o.dir === w.dir && o.at === w.at && o.a <= w.a && o.b >= w.b);
@@ -333,7 +342,7 @@ function buildDoor(w, wi, op, base, top, piece, P) {
   const leaf = (hingeAt, closedDir, lw) => {
     const g = new THREE.Group();
     g.position.set(w.dir === 'v' ? w.at : hingeAt, y0, w.dir === 'v' ? hingeAt : w.at);
-    g.add(makeLeaf(lw)); curParent.add(g);
+    g.add(makeLeaf(lw)); g.userData.lv = w.L; curParent.add(g);
     const pc = w.dir === 'v' ? phi(0, closedDir) : phi(closedDir, 0);
     const po = w.dir === 'v' ? phi(op.dir, 0) : phi(0, op.dir);
     let dp = po - pc; while (dp > Math.PI) dp -= 2 * Math.PI; while (dp < -Math.PI) dp += 2 * Math.PI;
@@ -347,7 +356,7 @@ function buildDoor(w, wi, op, base, top, piece, P) {
     // 引戸は、引く向きが扉の「元」側になるよう置く（取っ手は閉じる側の端）
     g.position.set(w.dir === 'v' ? w.at + off : (dir > 0 ? op.b : op.a), y0, w.dir === 'v' ? (dir > 0 ? op.b : op.a) : w.at + off);
     g.rotation.y = w.dir === 'v' ? phi(0, -dir) : phi(-dir, 0);
-    g.add(makeLeaf(width)); curParent.add(g);
+    g.add(makeLeaf(width)); g.userData.lv = w.L; curParent.add(g);
     d.parts.push({ g, axis: w.dir === 'v' ? 'z' : 'x', home: g.position[w.dir === 'v' ? 'z' : 'x'], travel: dir * (width - 0.03) });
   }
   doors.push(d);
@@ -365,7 +374,7 @@ function prism(tri, y0, y1, mat, ud) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, mat);
-  Object.assign(m.userData, ud, { def: mat, doubleSide: true });
+  Object.assign(m.userData, ud, { def: mat, doubleSide: true, lv: curLv });
   m.castShadow = true; m.receiveShadow = true;
   curParent.add(m); cur.pick.push(m);
   return m;
@@ -373,6 +382,7 @@ function prism(tri, y0, y1, mat, ud) {
 
 function buildStair(s, si) {
   const { px, pz, S, winders } = STAIR;
+  curLv = s.L;
   s.r = (s.top - s.base) / (s.n + winders + 1);
   s.td = (s.zEnd - pz) / s.n;
   const ud = { name: s.name, paintKey: 'st' + si };
@@ -394,7 +404,7 @@ function buildStair(s, si) {
   const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, a.distanceTo(b), 12), MAT.rail);
   rail.position.copy(a).lerp(b, 0.5);
   rail.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-  rail.userData.name = '階段の手すり（位置は仮。高さは段の先から 750mm）'; rail.castShadow = true;
+  rail.userData.name = '階段の手すり（位置は仮。高さは段の先から 750mm）'; rail.castShadow = true; rail.userData.lv = s.L;
   curParent.add(rail); cur.pick.push(rail);
 }
 
@@ -410,6 +420,7 @@ function buildThing(f, i, isFurn) {
   const y0 = f.base !== undefined ? f.base : FL[f.L];
   const parent = isFurn ? furnGroup : staticGroup;
   const g = isFurn ? 'furn' : 'fix';
+  curLv = f.L;
   const make = f.kind && detailOf(f);
   let built = null;
   if (make) { try { built = make({ ...f, y0 }); } catch (e) { console.warn('細かい形を作れなかったので箱で置きます: ' + f.name, e); } }
@@ -420,6 +431,7 @@ function buildThing(f, i, isFurn) {
       o.castShadow = !o.material.transparent; o.receiveShadow = true;
       cur.pick.push(o);
     });
+    built.userData.lv = f.L;
     parent.add(built);
     cur.col.push({ x0: f.x0, x1: f.x1, y0, y1: y0 + f.h, z0: f.z0, z1: f.z1, g });
   } else {
@@ -461,7 +473,7 @@ function buildSite() {
     const m = new THREE.Mesh(geo, [MAT.roof, wallMat]);
     m.castShadow = true; m.receiveShadow = true;
     m.userData.name = b.name || `近所の建物（高さ約${Math.round(b.h)}m。形と高さは地図データから）`;
-    siteGroup.add(m); ST.pick.push(m);
+    bldgGroup.add(m); ST.pick.push(m);
   });
 }
 const facadeCache = new Map();
@@ -489,6 +501,34 @@ function merge() {
   pickables = ST.pick.concat(WL.pick);
 }
 const mapShapes = (L) => ST.map[L].concat(WL.map[L]);
+/** いる場所に合わせて、俯瞰で見せる階を決める（外にいるときは屋根まで全部） */
+function syncLevel() {
+  const v = roomName() === '外' ? 3 : levelOf(player.feet);
+  if (v === viewL) return;
+  const was = viewL; viewL = v; applyCut();
+  if (overhead && (was === 3) !== (v === 3)) fitDist();   // 外と室内を行き来したら、見る距離を合わせ直す
+}
+/** 俯瞰の距離を、建物が画面に入る値にする（縦長の画面では左右が入るまで離す。俯瞰の画角は縦 40°） */
+function fitDist() {
+  const cw = canvas.clientWidth || window.innerWidth, ch = canvas.clientHeight || window.innerHeight;
+  const need = (W * Math.abs(Math.cos(orbit.az)) + D * Math.abs(Math.sin(orbit.az))) * 0.65 / (Math.tan(20 * RAD) * Math.min(1, cw / ch));
+  orbit.dist = clamp(Math.max(viewL === 3 ? 30 : 15, need), 4, 90);
+}
+/** 俯瞰のとき、見せる階より上の物（天井・上の階・屋根・近所の建物）を隠す */
+function applyCut() {
+  for (const grp of [staticGroup, furnGroup, wallGroup]) for (const o of grp.children) {
+    if (o === furnGroup) continue;
+    o.visible = !overhead || (o.userData.lv ?? 0) <= viewL;
+  }
+  bldgGroup.visible = !overhead || viewL === 3;
+  cutMarks();
+  shadowDirty = true;
+}
+/** 俯瞰で隠した階にある印（メモのピン・計測）を隠す */
+function cutMarks() {
+  const top = overhead && viewL < 3 ? (viewL < 2 ? FL[viewL + 1] : FL[2] + CH[2]) - 0.02 : Infinity;
+  for (const o of marks.children) o.visible = (o.userData.y ?? o.position.y) <= top;
+}
 
 function buildStatic() {
   cur = ST; curParent = staticGroup;
@@ -509,7 +549,7 @@ function buildWalls() {
   walls.forEach(buildWall);
   merge(); applyPaints();
   for (const d of doors) { d.amt = doorAmt[d.id] || 0; poseDoor(d); }
-  shadowDirty = true;
+  applyCut();
 }
 let wallsQueued = false;
 /** 壁の作り直しを、1フレームに1回にまとめる */
@@ -627,8 +667,22 @@ function roomAt(x, y, z) {
 function syncCamera(snap) {
   const target = player.feet + eyeH();
   if (snap) player.eyeY = target;
-  camera.position.set(player.x, player.eyeY, player.z);
-  camera.rotation.set(player.pitch, player.yaw, 0);
+  if (overhead) {
+    // 建物の中心を見下ろす。az=水平の向き、pol=真上からの傾き、dist=距離
+    const ty = viewL === 3 ? 4.5 : FL[viewL] + 1, sp = Math.sin(orbit.pol);
+    camera.position.set(W / 2 + orbit.dist * sp * Math.sin(orbit.az), ty + orbit.dist * Math.cos(orbit.pol), D / 2 + orbit.dist * sp * Math.cos(orbit.az));
+    camera.lookAt(W / 2, ty, D / 2);
+  } else {
+    camera.position.set(player.x, player.eyeY, player.z);
+    camera.rotation.set(player.pitch, player.yaw, 0);
+  }
+  figure.visible = overhead;
+  if (overhead) {
+    const h = bodyH(), p = figure.position;
+    if (p.x !== player.x || p.y !== player.feet || p.z !== player.z || figHead.position.y !== h - 0.12) shadowDirty = true;
+    figure.position.set(player.x, player.feet, player.z); figure.rotation.y = player.yaw;
+    figBody.scale.y = h - 0.24; figBody.position.y = (h - 0.24) / 2; figHead.position.y = h - 0.12; figNose.position.y = h - 0.12;
+  }
   camera.updateMatrixWorld(true);
   skyDome.position.copy(camera.position);
 }
@@ -636,6 +690,7 @@ function tp(x, z, feet, yaw, pitch) {
   player.x = x; player.z = z; player.feet = feet;
   if (yaw !== undefined) player.yaw = yaw;
   if (pitch !== undefined) player.pitch = pitch;
+  syncLevel();
   syncCamera(true);
 }
 
@@ -673,6 +728,21 @@ function placeStick() {
   stickEl.style.bottom = s ? `calc(${s.offsetHeight + 56}px + env(safe-area-inset-bottom))` : '';
 }
 
+// 俯瞰の拡大・縮小（2本指のつまみ、マウスのホイール）
+const pts = new Map();
+const zoom = (k) => { orbit.dist = clamp(orbit.dist * k, 4, 90); };
+const ptsGap = () => { const [a, b] = [...pts.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+canvas.addEventListener('pointerdown', (e) => pts.set(e.pointerId, [e.clientX, e.clientY]));
+canvas.addEventListener('pointermove', (e) => {
+  if (!pts.has(e.pointerId)) return;
+  if (e.buttons === 0) { pts.delete(e.pointerId); return; }
+  const before = pts.size === 2 ? ptsGap() : 0;
+  pts.set(e.pointerId, [e.clientX, e.clientY]);
+  if (overhead && before > 10) { zoom(before / Math.max(10, ptsGap())); look.moved = true; }
+});
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => pts.delete(e.pointerId), true);
+canvas.addEventListener('wheel', (e) => { if (overhead) { zoom(Math.exp(e.deltaY * 0.0012)); e.preventDefault(); } }, { passive: false });
+
 const look = { id: null, x: 0, y: 0, sx: 0, sy: 0, t: 0, moved: false };
 canvas.addEventListener('pointerdown', (e) => {
   if (look.id !== null || e.button > 0) return;
@@ -684,9 +754,11 @@ canvas.addEventListener('pointermove', (e) => {
   if (e.pointerId !== look.id) return;
   const dx = e.clientX - look.x, dy = e.clientY - look.y;
   look.x = e.clientX; look.y = e.clientY;
+  if (overhead && pts.size > 1) return;   // 2本指のあいだは回さない（位置だけは追う）
   if (Math.hypot(e.clientX - look.sx, e.clientY - look.sy) > 6) look.moved = true;
   if (!look.moved) return;
   const k = 0.0042;
+  if (overhead) { orbit.az -= dx * 0.006; orbit.pol = clamp(orbit.pol - dy * 0.005, 0.03, 1.48); return; }
   player.yaw -= dx * k;
   player.pitch = clamp(player.pitch - dy * k, -1.45, 1.45);
 });
@@ -712,7 +784,7 @@ function pick(cx, cy) {
   return hits.find((h) => !hiddenObj(h.object)) || null;
 }
 function handleTap(cx, cy) {
-  if (mode === 'walk') return;
+  if (mode === 'walk') { if (overhead) overTap(cx, cy); return; }
   if (mode === 'memo' && !$('#memoBox').hidden && $('#memoText').value.trim()) { toast('書きかけのメモがあります。保存するか、やめるを押してください', 3000); return; }
   const hit = pick(cx, cy);
   if (!hit) { toast('そこには何もありません'); return; }
@@ -750,10 +822,11 @@ function redrawMarks() {
   const dot = (p) => { const s = new THREE.Mesh(dotGeo, dotMat); s.position.copy(p); s.renderOrder = 9; marks.add(s); };
   for (const q of measures) {
     dot(q.a); dot(q.b);
-    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([q.a, q.b]), lineMat); l.renderOrder = 9; marks.add(l);
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([q.a, q.b]), lineMat); l.renderOrder = 9; l.userData.y = Math.max(q.a.y, q.b.y); marks.add(l);
     const sp = textSprite(fmt(q.mm) + ' mm'); sp.position.copy(q.a).lerp(q.b, 0.5); marks.add(sp);
   }
   if (measureA) dot(measureA);
+  cutMarks();
 }
 
 /* ---------- メモ ---------- */
@@ -1055,10 +1128,12 @@ function showSettings() {
   $('#seasonSel').value = settings.season;
   $('#sidingSel').value = settings.siding;
   $('#qualityToggle').checked = settings.quality === 'high';
+  $('#fovRange').value = settings.fov; $('#fovOut').textContent = settings.fov + '°';
   $('#aroundToggle').checked = settings.around;
   $('#aroundRow').hidden = !SITE;
 }
 $('#heightRange').addEventListener('input', (e) => { settings.height = +e.target.value; saveSettings(); showSettings(); });
+$('#fovRange').addEventListener('input', (e) => { settings.fov = +e.target.value; saveSettings(); showSettings(); resize(); });
 $('#furnToggle').addEventListener('change', (e) => {
   settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true;
 });
@@ -1120,10 +1195,46 @@ mapEl.addEventListener('pointerdown', (e) => {
   e.preventDefault();
 });
 
+/* ---------- 俯瞰 ---------- */
+// 俯瞰のときに出す人の形（身長の設定どおりの高さ。太さは当たり判定の体の幅）
+const figure = new THREE.Group(); figure.visible = false; scene.add(figure);
+const figMat = new THREE.MeshStandardMaterial({ color: 0x1565c0, roughness: 0.6 });
+const figBody = new THREE.Mesh(new THREE.CylinderGeometry(R, R * 0.8, 1, 16), figMat);
+const figHead = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), figMat);
+const figNose = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.1), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+figNose.position.z = -0.13;   // 顔の向き
+figure.add(figBody, figHead, figNose);
+for (const m of [figBody, figHead]) m.castShadow = true;
+
+function setOverhead(on) {
+  overhead = !!on;
+  $('#overBtn').classList.toggle('on', overhead);
+  $('#cross').style.display = overhead ? 'none' : '';
+  viewL = -1; syncLevel();
+  if (overhead) fitDist();
+  resize(); syncCamera(true);
+  if (overhead) toast('なぞって回す・つまむ（ホイール）で拡大。床をタップすると青い人がそこへ移動します。階のボタンで見る階を変えられます', 5000);
+}
+$('#overBtn').addEventListener('click', () => setOverhead(!overhead));
+/** 俯瞰で床をタップしたら、そこへ移動する */
+function overTap(cx, cy) {
+  const hit = pick(cx, cy); if (!hit) return;
+  const { x, z } = hit.point, base = viewL === 3 ? 0 : FL[viewL];
+  // 階段をタップしたときは、タップした段の高さから足元を探す（床の高さから探すと、段の下の床や下の階の段へ移る）
+  const onStair = /^st\d+$/.test(hit.object.userData.paintKey || '');
+  let g = groundAt(x, z, (onStair ? hit.point.y : base) + 0.05);
+  if (!onStair && g !== -Infinity && viewL < 3 && viewL > 0 && levelOf(g) !== viewL) g = -Infinity;
+  if (g === -Infinity || blocked(x, z, g)) { toast('その場所には立てません'); return; }
+  tp(x, z, g);
+}
+
 /* ---------- 毎フレーム ---------- */
 function resize() {
   const w = canvas.clientWidth || window.innerWidth, h = canvas.clientHeight || window.innerHeight;
   renderer.setSize(w, h, false);
+  // 画角は画面の長い辺で決める（横長の画面で縦を基準にすると左右が100°を超え、見回すと端が魚眼のように伸びる）
+  const asp = w / h;
+  camera.fov = overhead ? 40 : asp > 1 ? 2 * Math.atan(Math.tan(settings.fov * RAD / 2) / asp) / RAD : settings.fov;
   camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 addEventListener('resize', () => { resize(); placeStick(); });
@@ -1148,7 +1259,8 @@ function frame(now) {
   const len = Math.hypot(f, s);
   if (len > 0.05) {
     const sp = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3.0 : 1.5) * Math.min(1, len) * dt / len;
-    const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
+    const yw = overhead ? orbit.az : player.yaw;   // 俯瞰では、画面の奥を「前」にする
+    const sin = Math.sin(yw), cos = Math.cos(yw);
     walk((-sin * f + cos * s) * sp, (-cos * f - sin * s) * sp);
   }
   player.eyeY += (player.feet + eyeH() - player.eyeY) * Math.min(1, dt * 12);
@@ -1168,12 +1280,13 @@ function updateHud() {
   const name = roomName();
   $('#room').textContent = name;
   const L = levelOf(player.feet), out = name === '外';
+  syncLevel();
   $$('#spots button').forEach((b) => b.classList.toggle('on', +b.dataset.spot === (out ? 0 : L + 1)));
   drawMap();
   const r = canvas.getBoundingClientRect();
   const hit = pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
-  if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
+  if (!overhead && hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
 }
 
 /* ---------- 起動 ---------- */
@@ -1209,9 +1322,11 @@ window.__hw = {
     mode, memos, measures: measures.map((q) => ({ mm: q.mm })), paints,
     winEdits: { ...edits.win, ...Object.fromEntries(edits.added.map((a) => [a.id, a])) },
     furniture: settings.furniture, height: settings.height, settings: { ...settings },
+    overhead, viewL, eyeAboveFloor: Math.round((camera.position.y - player.feet) * 1000), fov: camera.fov,
+    hidden: [staticGroup, wallGroup].reduce((n, g) => n + g.children.filter((o) => !o.visible).length, 0),
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
-  setMode,
+  setMode, over: setOverhead, orbit,
   set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'quality') applyQuality(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; updateSun(); },
   tapWorld(x, y, z) {
     syncCamera(true);

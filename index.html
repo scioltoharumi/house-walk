@@ -34,6 +34,9 @@
   .spots button.on { outline: 2px solid var(--accent); }
   #map { position: fixed; right: calc(8px + env(safe-area-inset-right)); top: calc(52px + env(safe-area-inset-top)); width: 104px; height: 245px;
     background: var(--bg); border-radius: 8px; touch-action: none; }
+  #overBtn { position: fixed; left: calc(8px + env(safe-area-inset-left)); top: calc(220px + env(safe-area-inset-top)); width: 44px; height: 36px;
+    border: 0; background: var(--bg); border-radius: 8px; font-weight: 600; font-size: 12px; padding: 0; }
+  #overBtn.on { background: var(--accent); color: #fff; }
   #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
     background: rgba(255,255,255,.9); box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
   #info { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -115,6 +118,7 @@
   <button data-spot="1">1F</button>
   <button data-spot="0">外</button>
 </div>
+<button id="overBtn" title="上から見る">俯瞰</button>
 <canvas id="map"></canvas>
 
 <div id="hint" hidden></div>
@@ -190,6 +194,8 @@
     <h4>表示</h4>
     <div class="set"><label for="heightRange">身長</label><input type="range" id="heightRange" min="100" max="195" step="1"><output id="heightOut"></output></div>
     <p class="note" id="eyeNote"></p>
+    <div class="set"><label for="fovRange">画角</label><input type="range" id="fovRange" min="50" max="100" step="5"><output id="fovOut"></output></div>
+    <p class="note">画面の長い辺に入る角度です。広くすると見える範囲が増えますが、見回すときに画面の端が伸びて魚眼のように見え、部屋が実際より広く感じます。狭くすると、物の大きさの感じが実物に近づきます。</p>
     <div class="set"><label><input type="checkbox" id="furnToggle"> 家具・家電を表示する</label></div>
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
     <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
@@ -205,6 +211,7 @@
       <li>PC：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> か矢印キーで歩く。<kbd>Shift</kbd> で速く歩く。マウスのドラッグで見回す。</li>
       <li>スマホ：左下の丸を倒して歩く。画面をなぞって見回す。</li>
       <li>右上の小さい間取り図をタップすると、その場所へ移動する。</li>
+      <li>左の「俯瞰」：天井を外して上から見る。なぞって回す、つまむ（PC はホイール）で拡大。青い人は設定した身長の高さ。床をタップするとそこへ移動し、もう一度「俯瞰」を押すとその場所に立つ。</li>
       <li>ドアは近づくと開く。</li>
       <li>「メモ」：場所をタップして気づきを書く。「計測」：2点をタップして距離を測る。「色」：色を選んで面をタップ。「窓」：窓をタップして動かす、壁をタップして窓を足す。</li>
       <li>メモ・色・窓の変更は、この端末のブラウザに保存される。ほかの端末には移らない。</li>
