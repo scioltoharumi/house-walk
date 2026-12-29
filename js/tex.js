@@ -1,140 +1,637 @@
-// 質感の画像をその場で描いて作る（画像ファイルを持たない）。
-// どの画像も「1枚が何メートルぶんか」を size に持ち、面には実寸で貼る（app.js の worldUV）。
+// 質感の画像をその場で計算して作る（画像ファイルを持たない）。
+// どの素材も「色・凹凸（法線）・つや（粗さ／金属）」の3枚ひと組で返し、
+// そのまま new THREE.MeshStandardMaterial({...}) に渡せる。
+// 1枚が何メートルぶんかは repeat に入っていて、面には実寸で貼る（app.js の worldUV）。
+// 模様はすべて上下左右がつながり、毎回同じ結果になる（乱数の種を固定）。
 import * as THREE from '../vendor/three.module.min.js';
 
+// ───────────────────────── 全体の設定 ─────────────────────────
+let SCALE = 1, ANISO = 8;
+/** 最初に一度呼ぶ。scale 0.5 で全部の画像の画素数が縦横半分になる（非力なスマホ向け） */
+export function configure({ scale = 1, anisotropy = 8 } = {}) { SCALE = scale; ANISO = anisotropy; }
+/** 画素数（設定の倍率を掛け、4の倍数に丸める） */
+const dim = (n) => Math.max(16, Math.round(n * SCALE / 4) * 4);
+
+// ───────────────────────── 乱数とノイズ ─────────────────────────
 /** 再現できる乱数（毎回同じ模様になる） */
 function rng(seed) {
   let s = seed >>> 0;
   return () => { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
-function tex(c, sizeX, sizeY, color = true) {
-  const t = new THREE.CanvasTexture(c);
+const sat = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const smooth = (a, b, x) => { x = sat((x - a) / (b - a)); return x * x * (3 - 2 * x); };
+
+/** 端がつながる勾配ノイズを out に足す。fx×fy は画像1枚に入る格子の数 */
+function perlinAdd(out, W, H, fx, fy, seed, amp) {
+  const r = rng(seed * 7919 + fx * 131 + fy), n = fx * fy;
+  const GX = new Float32Array(n), GY = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const a = r() * 6.2831853; GX[i] = Math.cos(a); GY[i] = Math.sin(a); }
+  const X0 = new Int32Array(W), X1 = new Int32Array(W), TX = new Float32Array(W), WX = new Float32Array(W);
+  for (let x = 0; x < W; x++) {
+    const g = (x + 0.5) / W * fx, i = Math.floor(g), t = g - i;
+    X0[x] = i % fx; X1[x] = (i + 1) % fx; TX[x] = t; WX[x] = t * t * t * (t * (t * 6 - 15) + 10);
+  }
+  for (let y = 0; y < H; y++) {
+    const g = (y + 0.5) / H * fy, iy = Math.floor(g), ty = g - iy, ty1 = ty - 1, wy = ty * ty * ty * (ty * (ty * 6 - 15) + 10);
+    const r0 = (iy % fy) * fx, r1 = ((iy + 1) % fy) * fx, row = y * W;
+    for (let x = 0; x < W; x++) {
+      const tx = TX[x], tx1 = tx - 1, wx = WX[x], a0 = r0 + X0[x], b0 = r0 + X1[x], c0 = r1 + X0[x], d0 = r1 + X1[x];
+      const a = GX[a0] * tx + GY[a0] * ty, b = GX[b0] * tx1 + GY[b0] * ty;
+      const c = GX[c0] * tx + GY[c0] * ty1, d = GX[d0] * tx1 + GY[d0] * ty1;
+      const ab = a + (b - a) * wx, cd = c + (d - c) * wx;
+      out[row + x] += amp * (ab + (cd - ab) * wy);
+    }
+  }
+}
+
+/** 端がつながる値ノイズを out に足す（勾配ノイズより速い。数画素の細かい波に使う） */
+function valueAdd(out, W, H, fx, fy, seed, amp) {
+  const r = rng(seed * 6151 + fx * 131 + fy), n = fx * fy, G = new Float32Array(n);
+  for (let i = 0; i < n; i++) G[i] = r() * 2 - 1;
+  const X0 = new Int32Array(W), X1 = new Int32Array(W), WX = new Float32Array(W);
+  for (let x = 0; x < W; x++) { const g = (x + 0.5) / W * fx, i = Math.floor(g), t = g - i; X0[x] = i % fx; X1[x] = (i + 1) % fx; WX[x] = t * t * (3 - 2 * t); }
+  for (let y = 0; y < H; y++) {
+    const g = (y + 0.5) / H * fy, iy = Math.floor(g), ty = g - iy, wy = ty * ty * (3 - 2 * ty);
+    const r0 = (iy % fy) * fx, r1 = ((iy + 1) % fy) * fx, row = y * W;
+    for (let x = 0; x < W; x++) {
+      const a = G[r0 + X0[x]], c = G[r1 + X0[x]], wx = WX[x];
+      const ab = a + (G[r0 + X1[x]] - a) * wx, cd = c + (G[r1 + X1[x]] - c) * wx;
+      out[row + x] += amp * (ab + (cd - ab) * wy);
+    }
+  }
+}
+
+// 同じノイズは使い回す（色違いの外壁などで計算し直さない）。一連の生成が終わったら捨てる
+const noiseCache = new Map(); let noiseTimer = 0;
+/** 細かさを倍々にしながら重ねたノイズ（−1〜1 くらい）。返した配列は書き換えないこと */
+function fbm(W, H, fx, fy, oct, gain, seed) {
+  const key = [W, H, fx, fy, oct, gain, seed].join();
+  let out = noiseCache.get(key);
+  if (out) return out;
+  out = new Float32Array(W * H);
+  const can4 = W % 4 === 0 && H % 4 === 0, w4 = W >> 2, h4 = H >> 2;
+  let lo = null, amp = 1, sum = 0;
+  for (let o = 0; o < oct; o++) {
+    const ax = fx << o, ay = fy << o;
+    if (ax * 2 > W || ay * 2 > H) break;                 // 2画素より細かい波は作らない
+    if (can4 && W / ax >= 16 && H / ay >= 16) {          // 大きなうねりは 1/4 の解像度で作って速くする
+      lo = lo || new Float32Array(w4 * h4); perlinAdd(lo, w4, h4, ax, ay, seed + o * 17, amp);
+    } else if (W / ax < 7 || H / ay < 7) valueAdd(out, W, H, ax, ay, seed + o * 17, amp * 0.5);   // 細かい波は速いほうで
+    else perlinAdd(out, W, H, ax, ay, seed + o * 17, amp);
+    sum += amp; amp *= gain;
+  }
+  const k = 2.2 / (sum || 1);
+  if (lo) {                                              // 1/4 で作ったぶんを引き伸ばして足す
+    const ra = new Float32Array(w4 + 1);
+    for (let y = 0; y < H; y++) {
+      const y0 = (y >> 2) * w4, y1 = (((y >> 2) + 1) % h4) * w4, wy = (y & 3) / 4;
+      for (let x = 0; x < w4; x++) ra[x] = lo[y0 + x] + (lo[y1 + x] - lo[y0 + x]) * wy;
+      ra[w4] = ra[0];
+      for (let x = 0, i = y * W; x < w4; x++, i += 4) {
+        const a = ra[x], d = (ra[x + 1] - a) * 0.25;
+        out[i] = (out[i] + a) * k; out[i + 1] = (out[i + 1] + a + d) * k; out[i + 2] = (out[i + 2] + a + d + d) * k; out[i + 3] = (out[i + 3] + a + 3 * d) * k;
+      }
+    }
+  } else for (let i = 0; i < out.length; i++) out[i] *= k;
+  noiseCache.set(key, out);
+  if (!noiseTimer) noiseTimer = setTimeout(() => { noiseCache.clear(); noiseTimer = 0; }, 0);
+  return out;
+}
+
+/** src を wx, wy のぶんだけずらして読み直す（模様をゆがめて自然にする）。amp は画素数 */
+function warp(src, W, H, wx, wy, amp) {
+  const out = new Float32Array(W * H);
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+    let sx = x + wx[i] * amp, sy = y + wy[i] * amp;
+    const x0 = Math.floor(sx), y0 = Math.floor(sy); sx -= x0; sy -= y0;
+    const xa = ((x0 % W) + W) % W, xb = (xa + 1) % W, ya = (((y0 % H) + H) % H) * W, yb = (ya + W) % (W * H);
+    const a = src[ya + xa] + (src[ya + xb] - src[ya + xa]) * sx, b = src[yb + xa] + (src[yb + xb] - src[yb + xa]) * sx;
+    out[i] = a + (b - a) * sy;
+  }
+  return out;
+}
+
+// ───────────────────────── 素材の下ごしらえ ─────────────────────────
+/** 計算用の層。h=高さ(mm) t=明るさの倍率 r=粗さ m=金属 hue=赤み(+)／青み(−) masks=別の色を塗る場所 */
+function layer(W, H, su, sv) {
+  const n = W * H;
+  return { W, H, su, sv, pu: su * 1000 / W, pv: sv * 1000 / H, gain: 2, h: new Float32Array(n), t: new Float32Array(n).fill(1), r: new Float32Array(n), m: null, hue: null, masks: [] };
+}
+/** 明るさの平均を 1 にそろえる（遠目の色が base と同じになる） */
+function normTone(S) {
+  let s = 0; const t = S.t, n = t.length;
+  for (let i = 0; i < n; i++) s += t[i];
+  s = n / s; for (let i = 0; i < n; i++) t[i] *= s;
+}
+/** 楕円のしみ・石を1つ置く（端をまたいでも反対側へつながる）。fn(画素番号, 中心0→ふち1) */
+function blob(S, cx, cy, rx, ry, ang, fn) {
+  const { W, H } = S, R = Math.max(rx, ry), cs = Math.cos(ang), sn = Math.sin(ang);
+  for (let y = Math.floor(cy - R); y <= cy + R; y++) {
+    const dy = y + 0.5 - cy, row = (((y % H) + H) % H) * W;
+    for (let x = Math.floor(cx - R); x <= cx + R; x++) {
+      const dx = x + 0.5 - cx, a = (dx * cs + dy * sn) / rx, b = (dy * cs - dx * sn) / ry, q = a * a + b * b;
+      if (q < 1) fn(row + ((x % W) + W) % W, q);
+    }
+  }
+}
+/** 断面（1方向だけの凹凸）を n 画素ぶん作る。画素の中を8点で平均して、線のぎざぎざを消す */
+function profile(n, pm, fn) {
+  const o = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 8; k++) s += fn((i + (k + 0.5) / 8) * pm); o[i] = s / 8; }
+  return o;
+}
+
+function dataTex(data, S, srgb) {
+  const t = new THREE.DataTexture(data, S.W, S.H, THREE.RGBAFormat, THREE.UnsignedByteType);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(1 / sizeX, 1 / sizeY);
-  t.anisotropy = 8;
-  if (color) t.colorSpace = THREE.SRGBColorSpace;
+  t.repeat.set(1 / S.su, 1 / S.sv);
+  t.anisotropy = ANISO;
+  t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.needsUpdate = true;
   return t;
 }
-/** 細かい粒のむら。amount は明るさの振れ幅（0〜255） */
-function speckle(g, w, h, r, amount, step = 1) {
-  const img = g.getImageData(0, 0, w, h), d = img.data;
-  for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
-    const n = (r() - 0.5) * amount;
-    for (let yy = y; yy < Math.min(h, y + step); yy++) for (let xx = x; xx < Math.min(w, x + step); xx++) {
-      const i = (yy * w + xx) * 4; d[i] += n; d[i + 1] += n; d[i + 2] += n;
+/** 高さから法線の画像を作る（+Y が上の OpenGL 式）。弱い凹凸も 8bit に収まるよう gain 倍して入れ、材料側で 1/gain に戻す */
+function bakeNormal(S) {
+  const { W, H, h } = S, d = new Uint8Array(W * H * 4), kx = S.gain / (2 * S.pu), ky = S.gain / (2 * S.pv);
+  let seed = 12345;
+  for (let y = 0, j = 0; y < H; y++) {
+    const row = y * W, ym = (y ? y - 1 : H - 1) * W, yp = (y + 1 < H ? y + 1 : 0) * W;
+    for (let x = 0; x < W; x++, j += 4) {
+      const sx = (h[row + (x + 1 < W ? x + 1 : 0)] - h[row + (x ? x - 1 : W - 1)]) * kx, sy = (h[yp + x] - h[ym + x]) * ky;
+      const il = 127.5 / Math.sqrt(sx * sx + sy * sy + 1);
+      seed = (Math.imul(seed, 1664525) + 1013904223) | 0;          // 段差が見えないよう、ごくわずかに散らす
+      const di = (seed >>> 16) / 65536, dj = (seed & 0xffff) / 65536;
+      d[j] = 127.5 - sx * il + di; d[j + 1] = 127.5 - sy * il + dj; d[j + 2] = 127.5 + il + 0.5; d[j + 3] = 255;
     }
   }
-  g.putImageData(img, 0, 0);
+  return dataTex(d, S, false);
 }
-const shade = (hex, k) => { const c = new THREE.Color(hex); c.offsetHSL(0, 0, k); return '#' + c.getHexString(); };
+/** 粗さ（G）と金属（B）を1枚にまとめる */
+function bakeORM(S) {
+  const { r, m } = S, n = r.length, d = new Uint8Array(n * 4).fill(255);
+  if (m) for (let i = 0, j = 1; i < n; i++, j += 4) { d[j] = sat(r[i]) * 255; d[j + 1] = sat(m[i]) * 255; }
+  else for (let i = 0, j = 1; i < n; i++, j += 4) { d[j] = sat(r[i]) * 255; d[j + 1] = 0; }
+  return dataTex(d, S, false);
+}
+const _c = new THREE.Color(), _o = { r: 0, g: 0, b: 0 };
+/** 色を sRGB の 0〜255 で取り出す。k は明るさの倍率 */
+function rgb(col, k = 1) { _c.set(col).getRGB(_o, THREE.SRGBColorSpace); return [_o.r * 255 * k, _o.g * 255 * k, _o.b * 255 * k]; }
+const mixRgb = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+/** 色の画像を作る。base に明るさのむらを掛け、masks の場所は cols の色に置き換える */
+function paint(S, base, cols) {
+  const { t, hue, masks } = S, n = t.length, d = new Uint8Array(n * 4), nm = masks.length;
+  const TOP = 243, b0 = base[0], b1 = base[1], b2 = base[2];        // 真っ白にはしない（現実の面はそこまで光を返さない）
+  if (nm) {
+    for (let i = 0, j = 0; i < n; i++, j += 4) {
+      let r = b0, g = b1, b = b2; const k = t[i];
+      for (let q = 0; q < nm; q++) { const m = masks[q][i]; if (m > 0) { const c = cols[q]; r += (c[0] - r) * m; g += (c[1] - g) * m; b += (c[2] - b) * m; } }
+      r *= k; g *= k; b *= k;
+      d[j] = Math.min(TOP, r); d[j + 1] = Math.min(TOP, g); d[j + 2] = Math.min(TOP, b); d[j + 3] = 255;
+    }
+  } else if (hue) {
+    for (let i = 0, j = 0; i < n; i++, j += 4) {
+      const k = t[i], w = hue[i], r = b0 * k * (1 + w), g = b1 * k, b = b2 * k * (1 - w);
+      d[j] = Math.min(TOP, r); d[j + 1] = Math.min(TOP, g); d[j + 2] = Math.min(TOP, b); d[j + 3] = 255;
+    }
+  } else {
+    for (let i = 0, j = 0; i < n; i++, j += 4) {
+      const k = t[i], r = b0 * k, g = b1 * k, b = b2 * k;
+      d[j] = Math.min(TOP, r); d[j + 1] = Math.min(TOP, g); d[j + 2] = Math.min(TOP, b); d[j + 3] = 255;
+    }
+  }
+  return dataTex(d, S, true);
+}
 
-/** 壁紙（白い織物調のビニルクロス）。色は材料側で掛ける */
+// 一度作ったものは覚えておく（同じ引数なら同じ画像を返す）
+const built = new Map();
+/**
+ * 素材ひと組を返す。凹凸とつやは「形」ごとに1回だけ作り、色違いは色の画像だけ足す。
+ * keep を付けた形は、色違いをすぐ作れるよう下ごしらえを残しておく
+ */
+function material(name, shapeKey, gen, base, cols = [], keep = false) {
+  const sk = `${name}|${shapeKey}|${SCALE}|${ANISO}`;
+  let e = built.get(sk), S = null;
+  if (!e) {
+    S = gen();
+    e = { normal: bakeNormal(S), orm: bakeORM(S), gain: S.gain, metal: !!S.m, S: null, maps: new Map() };
+    S.h = S.r = S.m = null;
+    if (keep) e.S = S;
+    built.set(sk, e);
+  }
+  const ck = base.join() + '|' + cols.map((c) => c.join()).join('|');
+  let map = e.maps.get(ck);
+  if (!map) { map = paint(S || e.S || gen(), base, cols); e.maps.set(ck, map); }
+  const out = { map, normalMap: e.normal, normalScale: new THREE.Vector2(1 / e.gain, 1 / e.gain), roughnessMap: e.orm, roughness: 1 };
+  if (e.metal) { out.metalnessMap = e.orm; out.metalness = 1; }
+  return out;
+}
+
+// ───────────────────────── 室内 ─────────────────────────
+/** 壁紙（白い織物調のビニルクロス）。色は材料側で掛ける。天井にも使う */
 export function wallpaper() {
-  const [c, g] = canvas(256, 256), r = rng(11);
-  g.fillStyle = '#f7f6f3'; g.fillRect(0, 0, 256, 256);
-  speckle(g, 256, 256, r, 7, 2);   // 細い線の柄は、離れて見ると縞に見えるので入れない
-  speckle(g, 256, 256, r, 4);
-  return tex(c, 0.4, 0.4);
-}
-
-/** フローリング（幅約101mm の板が3列で1枚 303×1818 の板に見える貼り方）。base は板の色 */
-export function flooring(base = '#c9a57a') {
-  const W = 1024, H = 512, [c, g] = canvas(W, H), r = rng(23);
-  const rows = 9, rh = H / rows;           // 縦 0.909m に9列
-  for (let i = 0; i < rows; i++) {
-    let x = -r() * W * 0.5;
-    while (x < W) {
-      const len = W * (0.25 + r() * 0.35);
-      g.fillStyle = shade(base, (r() - 0.5) * 0.09);
-      g.fillRect(x, i * rh, len, rh);
-      g.globalAlpha = 0.10;
-      for (let k = 0; k < 14; k++) { g.fillStyle = r() > 0.5 ? '#5a3d22' : '#fff3df'; g.fillRect(x, i * rh + r() * rh, len, 1); }
-      g.globalAlpha = 1;
-      g.fillStyle = 'rgba(60,40,20,.35)'; g.fillRect(x + len - 1, i * rh, 1.5, rh);
-      x += len;
+  return material('wallpaper', '', () => {
+    const W = dim(512), S = layer(W, W, 0.64, 0.64), { h, t, r } = S;
+    // 横糸と縦糸。長さも太さも不ぞろいにして、離れて見ても縞にならないようにする
+    const c3 = Math.round(W / 3.2), c40 = Math.round(W / 44);
+    const wa = fbm(W, W, c40, c3, 1, 0.5, 111), wb = fbm(W, W, c3, c40, 1, 0.5, 112);
+    const fine = fbm(W, W, W >> 2, W >> 2, 1, 0.5, 113), low = fbm(W, W, 5, 5, 3, 0.5, 114);
+    for (let i = 0; i < h.length; i++) {
+      const a = wa[i], b = wb[i], top = a > b ? a : b;              // 上に出ている糸のほう
+      h[i] = 0.075 * top + 0.03 * fine[i];
+      t[i] = 1 + 0.012 * top + 0.006 * fine[i] + 0.004 * low[i];
+      r[i] = 0.86 - 0.04 * top;
     }
-    g.fillStyle = i % 3 === 0 ? 'rgba(50,32,16,.45)' : 'rgba(60,40,20,.18)'; g.fillRect(0, i * rh, W, 1.5);
-  }
-  speckle(g, W, H, r, 6);
-  return tex(c, 1.818, 0.909);
+    S.gain = 6;
+    return S;
+  }, rgb('#efeeeb'));
 }
 
-/** タイル。tile は1枚の大きさ（m）。4枚×4枚ぶんを描く */
-export function tiles(base = '#9d9c97', tile = 0.3, grout = '#6f6e6a') {
-  const N = 512, [c, g] = canvas(N, N), r = rng(37), n = 4, s = N / n;
-  g.fillStyle = grout; g.fillRect(0, 0, N, N);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { g.fillStyle = shade(base, (r() - 0.5) * 0.05); g.fillRect(i * s + 2, j * s + 2, s - 4, s - 4); }
-  speckle(g, N, N, r, 12);
-  return tex(c, tile * n, tile * n);
+/** 木目の濃淡。rr は年輪の番号（小数つき）。0=春の明るい材、1=夏の濃い筋 */
+const lateWood = (rr) => { const f = rr - Math.floor(rr); return f < 0.78 ? f * f * 1.6437 : (1 - f) * 4.5455; };
+
+/** フローリング（幅約101mm の板3列で1枚 303×1818mm。継ぎ目をずらして貼る）。base は板の色 */
+export function flooring(base = '#c9a57a') {
+  return material('flooring', '', () => {
+    const W = dim(2048), H = dim(1024), S = layer(W, H, 3.636, 1.818), { h, t, r, pu, pv } = S, rnd = rng(23);
+    const hue = S.hue = new Float32Array(W * H);
+    const fig = fbm(W, H, 4, 64, 2, 0.5, 231);                     // 木目のゆらぎ（板の長手に長い）
+    const fib = fbm(W, H, 110, Math.round(H / 2.5), 1, 0.5, 232);    // 導管の細い筋
+    const NS = 18, sw = 101, L = 3636, SL = 0.5;                    // 板の列数、幅(mm)、1枚の長さ(mm)、面取りの傾き
+    const wS = Math.max(2.2, 1.4 * pv), wSh = Math.max(3.0, 1.9 * pv);   // 面取りの幅：板どうし／1枚どうし
+    const OFF = [0, 909, 303, 1364, 606, 1212];                     // 段ごとの継ぎ目のずらし(mm)
+    const cg = new Float32Array(W), cD = new Float32Array(W), cO = new Float32Array(W), ckx = new Float32Array(W);
+    for (let s = 0; s < NS; s++) {
+      // この列の継ぎ目を決める。1=板1枚(1818mm)の端、0=化粧の継ぎ目
+      const off = OFF[(s / 3) | 0], pos = [], typ = [], boards = [];
+      for (let k = 0; k < 2; k++) {
+        const st = off + k * 1818; pos.push(st); typ.push(1);
+        if (rnd() < 0.55) { pos.push(st + 1818 * (0.36 + 0.28 * rnd())); typ.push(0); }
+        else { pos.push(st + 1818 * (0.24 + 0.12 * rnd())); typ.push(0); pos.push(st + 1818 * (0.6 + 0.16 * rnd())); typ.push(0); }
+      }
+      for (let b = 0; b < pos.length; b++) {
+        const last = b + 1 === pos.length, p0 = pos[b], p1 = last ? pos[0] + L : pos[b + 1], len = p1 - p0;
+        const w0 = typ[b] ? wSh : wS, w1 = typ[last ? 0 : b + 1] ? wSh : wS;
+        // 板ごとの木取り。3割弱が板目（山形の木目）、残りは柾目寄りのまっすぐな木目
+        const cath = rnd() < 0.24, sgn = rnd() < 0.5 ? -1 : 1;
+        const B = {
+          c0: cath ? 15 + 70 * rnd() : sgn > 0 ? 230 + 300 * rnd() : -130 - 300 * rnd(),   // 年輪の芯の位置（板の幅方向, mm）
+          dn: (cath ? 0.1 : 0.12) + 0.06 * rnd(), wb: 0.12 + 0.2 * rnd(),                  // 年輪の細かさ、ゆらぎ
+          bt: 1 + (rnd() - 0.5) * 0.11, ct: (cath ? 0.08 : 0.09) + (cath ? 0.04 : 0.07) * rnd(), bh: (rnd() - 0.5) * 0.05,   // 板の明るさ、木目の濃さ、色味
+          tilt: (rnd() - 0.5) * 0.007, ox: (rnd() * W) | 0, oy: (rnd() * H) | 0, kv: 0, kR: 0, xa: Math.ceil(p0 / pu - 0.5), xb: 0,
+        };
+        const d0 = cath ? 10 + 30 * rnd() : 0, tp = cath ? 0.05 + 0.1 * rnd() : 0, flip = rnd() < 0.5;   // 芯までの距離が長手で変わる → 山形
+        const run = (rnd() - 0.5) * 0.04, sA = 3 + 7 * rnd(), sK = (1 + 2 * rnd()) / 1000 * 6.28, ph = rnd() * 6.28;   // 木目の流れ・ゆるい蛇行
+        const knot = rnd() < 0.13, ku = len * (0.2 + 0.6 * rnd());
+        B.kv = sw * (0.25 + 0.5 * rnd()); B.kR = knot ? 1 / ((5 + 5 * rnd()) ** 2) : 0;
+        let xi = B.xa;
+        for (; (xi + 0.5) * pu < p1; xi++) {
+          const x = ((xi % W) + W) % W, a = (xi + 0.5) * pu - p0;
+          let g = 0; if (a < w0) g = (w0 - a) * SL; if (len - a < w1) g = Math.max(g, (w1 - len + a) * SL);
+          cg[x] = g; cD[x] = d0 + tp * (flip ? len - a : a); cO[x] = run * a + sA * Math.sin(sK * a + ph); ckx[x] = (a - ku) * 0.4;
+        }
+        B.xb = xi; boards.push(B);
+      }
+      const wl = s % 3 === 0 ? wSh : wS, wh = (s + 1) % 3 === 0 ? wSh : wS, gi = 1 / (wSh * SL);
+      for (let y = Math.round(s * H / NS), y1 = Math.round((s + 1) * H / NS); y < y1; y++) {
+        const dlo = (y + 0.5) * pv - s * sw, dhi = sw - dlo, row = y * W;
+        let gy = 0; if (dlo < wl) gy = (wl - dlo) * SL; if (dhi < wh) gy = Math.max(gy, (wh - dhi) * SL);
+        for (const B of boards) {
+          const { dn, wb, bt, ct, bh, kR } = B, cc = dlo - B.c0, ky = dlo - B.kv, tl = B.tilt * (dlo - sw / 2), jr = ((y + B.oy) % H) * W;
+          let x = ((B.xa % W) + W) % W, jx = (x + B.ox) % W;
+          for (let n = B.xb - B.xa; n > 0; n--) {
+            const i = row + x, j = jr + jx, f = fig[j], fb = fib[j], c = cc - cO[x], D = cD[x];
+            let rr = Math.sqrt(c * c + D * D) * dn + f * wb, core = 0;
+            if (kR > 0) {                                           // 節：年輪が節をよけて流れ、芯が濃くなる
+              const kx = ckx[x], q = (kx * kx + ky * ky) * kR;
+              if (q < 9) { const e = Math.exp(-q); rr += 2.4 * e; core = e * e * e; }
+            }
+            rr -= Math.floor(rr);
+            const late = rr < 0.78 ? rr * rr * 1.6437 : (1 - rr) * 4.5455;     // lateWood と同じ式（速さのため直書き）
+            const g = cg[x] > gy ? cg[x] : gy, gn = g * gi, pore = fb < 0 ? -fb : 0;
+            t[i] = bt * (1 - ct * late - 0.07 * pore + 0.02 * fb + 0.04 * f) * (1 - 0.42 * core) * (1 - 0.38 * gn);
+            h[i] = 0.035 * late - 0.05 * pore + tl - g;
+            r[i] = 0.41 - 0.05 * late + 0.1 * pore + 0.035 * f + 0.3 * gn + 0.12 * core;
+            hue[i] = bh + 0.02 * late;
+            if (++x === W) x = 0; if (++jx === W) jx = 0;
+          }
+        }
+      }
+    }
+    S.gain = 3;
+    normTone(S);
+    return S;
+  }, rgb(base));
 }
 
-/** むらだけの面（塗り壁・アスファルト・コンクリート・屋根）。grain は粒の大きさ */
-export function plain(base, amount = 14, grain = 1, size = 1) {
-  const N = 256, [c, g] = canvas(N, N), r = rng(41 + amount + grain);
-  g.fillStyle = base; g.fillRect(0, 0, N, N);
-  speckle(g, N, N, r, amount, grain);
-  if (grain > 1) speckle(g, N, N, r, amount * 0.6, 1);
-  return tex(c, size, size);
-}
-
-/** 窯業系サイディング（横張り。働き幅 455mm、縦の継ぎ目 3030mm ごと） */
-export function sidingCeramic(base = '#e6e2da') {
-  const W = 1024, H = 512, [c, g] = canvas(W, H), r = rng(53);   // 3.03m × 0.91m
-  g.fillStyle = base; g.fillRect(0, 0, W, H);
-  // 石目調の細かい凹凸
-  for (let i = 0; i < 900; i++) { g.fillStyle = r() > 0.5 ? 'rgba(0,0,0,.035)' : 'rgba(255,255,255,.05)'; g.fillRect(r() * W, r() * H, 6 + r() * 40, 2 + r() * 5); }
-  for (let k = 0; k < 2; k++) {
-    const y = k * H / 2;
-    g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, y, W, 3);
-    g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(0, y + 3, W, 2);
-  }
-  g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(0, 0, 3, H);
-  speckle(g, W, H, r, 8);
-  return tex(c, 3.03, 0.91);
-}
-
-/** 金属サイディング（ガルバリウム・縦張り。働き幅 約380mm、細い筋入り） */
-export function sidingMetal(base = '#3c4148') {
-  const W = 256, H = 64, [c, g] = canvas(W, H);
-  g.fillStyle = base; g.fillRect(0, 0, W, H);
-  for (let i = 0; i < 4; i++) {
-    const x = (i + 0.5) * W / 4;
-    const grad = g.createLinearGradient(x - 10, 0, x + 10, 0);
-    grad.addColorStop(0, 'rgba(255,255,255,0)'); grad.addColorStop(0.4, 'rgba(255,255,255,.13)'); grad.addColorStop(0.6, 'rgba(0,0,0,.16)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grad; g.fillRect(x - 10, 0, 20, H);
-  }
-  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, 0, 3, H);
-  g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(3, 0, 2, H);
-  return tex(c, 0.38, 1);
-}
-
-/** 木目（ドア・造作）。縦方向に木目が流れる */
+/** 木目（ドア・造作の突板）。縦方向（v）に木目が流れる。幅 200mm の突板を3枚はいだ板 */
 export function woodgrain(base = '#b89468') {
-  const W = 256, H = 512, [c, g] = canvas(W, H), r = rng(67);
-  g.fillStyle = base; g.fillRect(0, 0, W, H);
-  g.globalAlpha = 0.09;
-  for (let i = 0; i < 140; i++) { g.fillStyle = r() > 0.55 ? '#3f2a16' : '#fff0d8'; g.fillRect(r() * W, 0, 1 + r() * 1.5, H); }
-  g.globalAlpha = 1;
-  speckle(g, W, H, r, 6);
-  return tex(c, 0.6, 2.4);
+  return material('woodgrain', '', () => {
+    const W = dim(384), H = dim(1536), S = layer(W, H, 0.6, 2.4), { h, t, r, pu, pv } = S, rnd = rng(67);
+    const hue = S.hue = new Float32Array(W * H);
+    const fig = fbm(W, H, 16, 3, 2, 0.5, 671), fib = fbm(W, H, Math.round(W / 2.5), 56, 1, 0.5, 672);
+    const NL = 3, lw = 200, P = () => new Float32Array(NL);
+    const c0 = P(), dn = P(), wb = P(), bt = P(), ct = P(), bh = P(), d0 = P(), sA = P(), sK = P(), ph = P(), D = P();
+    const ox = new Int32Array(NL), oy = new Int32Array(NL);
+    for (let l = 0; l < NL; l++) {
+      c0[l] = l === 1 ? 60 + 80 * rnd() : -260 + 180 * rnd();       // 真ん中の1枚だけ山形の板目、両脇は柾目
+      d0[l] = l === 1 ? 70 : 40 + 80 * rnd(); sA[l] = l === 1 ? 45 : 14; sK[l] = (1 + ((rnd() * 2) | 0)) * 6.2831853 / 2400; ph[l] = rnd() * 6.28;
+      dn[l] = 0.085 + 0.035 * rnd(); wb[l] = 0.15 + 0.2 * rnd(); bt[l] = 1 + (rnd() - 0.5) * 0.07; ct[l] = 0.1 + 0.07 * rnd(); bh[l] = (rnd() - 0.5) * 0.03;
+      ox[l] = (rnd() * W) | 0; oy[l] = (rnd() * H) | 0;
+    }
+    const cl = new Uint8Array(W), cc = new Float32Array(W), cj = new Float32Array(W);
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) * pu, l = Math.min(NL - 1, (u / lw) | 0), e = u - l * lw;
+      cl[x] = l; cc[x] = e; cj[x] = sat(1 - Math.min(e, lw - e) / Math.max(1.2, pu));   // はぎ目のごく細い線
+    }
+    for (let y = 0; y < H; y++) {
+      const a = (y + 0.5) * pv;
+      for (let l = 0; l < NL; l++) D[l] = d0[l] + sA[l] * Math.sin(sK[l] * a + ph[l]);
+      for (let x = 0, i = y * W; x < W; x++, i++) {
+        const l = cl[x], j = ((y + oy[l]) % H) * W + (x + ox[l]) % W, n = fig[j], fb = fib[j], c = cc[x] - c0[l];
+        const late = lateWood(Math.sqrt(c * c + D[l] * D[l]) * dn[l] + n * wb[l]), pore = fb < 0 ? -fb : 0;
+        t[i] = bt[l] * (1 - ct[l] * late - 0.07 * pore + 0.02 * fb + 0.04 * n) * (1 - 0.1 * cj[x]);
+        h[i] = 0.03 * late - 0.05 * pore - 0.05 * cj[x];
+        r[i] = 0.46 - 0.05 * late + 0.1 * pore + 0.03 * n;
+        hue[i] = bh[l] + 0.02 * late;
+      }
+    }
+    S.gain = 4;
+    normTone(S);
+    return S;
+  }, rgb(base), [], true);
 }
 
-/** 近所の建物の外壁。階ごとに窓が並ぶ。1枚 = 幅 3.6m × 高さ 2.9m（1階ぶん） */
+/** タイル。tile は1枚の大きさ（m）。4枚×4枚ぶんを作る。目地は一段へこむ */
+export function tiles(base = '#9d9c97', tile = 0.3, grout = '#6f6e6a') {
+  return material('tiles', tile, () => {
+    const W = dim(512), n = 4, S = layer(W, W, tile * n, tile * n), { h, t, r, pu } = S, rnd = rng(37);
+    const cell = W / n, tm = tile * 1000, mask = new Float32Array(W * W); S.masks = [mask];
+    const gh = Math.max(tile >= 0.2 ? 2.0 : 1.3, 1.3 * pu), bev = Math.max(tile >= 0.2 ? 2.5 : 1.6, 1.6 * pu), rad = bev * 1.2;
+    const mot = fbm(W, W, 6, 6, 5, 0.6, 371), fine = fbm(W, W, W >> 2, W >> 2, 1, 0.5, 372);
+    // 目地のふちからの距離（mm）。列ごとに先に求めておく
+    const dd = new Float32Array(W);
+    for (let x = 0; x < W; x++) { const l = ((x + 0.5) % cell) * pu; dd[x] = Math.min(l, tm - l) - gh; }
+    const tt = [], tr = [], tx = [], ty = [], to = [];
+    for (let k = 0; k < n * n; k++) { tt.push(1 + (rnd() - 0.5) * 0.05); tr.push((rnd() - 0.5) * 0.08); tx.push((rnd() - 0.5) * 0.006); ty.push((rnd() - 0.5) * 0.006); to.push(((rnd() * W) | 0) + ((rnd() * W) | 0) * W); }
+    for (let y = 0, i = 0; y < W; y++) {
+      const dy = dd[y], ky = (y / cell) | 0, ly = (y % cell - cell / 2) * pu;
+      for (let x = 0; x < W; x++, i++) {
+        const dx = dd[x], k = ky * n + ((x / cell) | 0);
+        let d = dx < dy ? dx : dy;
+        if (dx < rad && dy < rad && dx > 0 && dy > 0) d = rad - Math.hypot(rad - dx, rad - dy);   // 角を丸める
+        const m = sat(0.5 - d / pu), j = (i + to[k]) % (W * W), mo = mot[j], fi = fine[i];
+        const e = d < bev ? 1 - sat(d / bev) : 0;                   // ふちの丸み
+        const face = -0.9 * e * e + tx[k] * (x % cell - cell / 2) * pu + ty[k] * ly + 0.02 * mo;
+        mask[i] = m;
+        h[i] = face + (-1.1 + 0.2 * fi - face) * m;
+        t[i] = (tt[k] * (1 + 0.035 * mo + 0.012 * fi)) * (1 - m) + (1 + 0.1 * fi) * m - 0.06 * e * (1 - m);
+        r[i] = (0.4 + tr[k] + 0.07 * mo) * (1 - m) + 0.93 * m;
+      }
+    }
+    S.gain = 2;
+    return S;
+  }, rgb(base), [rgb(grout)], true);
+}
+
+/** むらだけの面（何にでも使える予備）。amount は明るさの振れ幅（0〜255）、grain は粒の大きさ、size は1枚の大きさ(m) */
+export function plain(base, amount = 14, grain = 1, size = 1) {
+  return material('plain', [amount, grain, size].join(), () => {
+    const W = dim(512), S = layer(W, W, size, size), { h, t, r } = S;
+    const f = Math.max(2, Math.round(W / (10 * Math.max(0.5, grain))));
+    const low = fbm(W, W, 4, 4, 4, 0.55, 411 + amount), fine = fbm(W, W, f, f, 2, 0.6, 412 + grain);
+    const k = amount / 255;
+    for (let i = 0; i < h.length; i++) {
+      t[i] = 1 + k * (0.55 * low[i] + 0.45 * fine[i]);
+      h[i] = 0.25 * grain * fine[i] + 0.3 * low[i];
+      r[i] = 0.88 + 0.05 * fine[i];
+    }
+    S.gain = 3;
+    return S;
+  }, rgb(base));
+}
+
+// ───────────────────────── 外壁・屋根 ─────────────────────────
+/** 塗り壁（こて仕上げの外壁）。山をこてで押さえた平らな面と、残ったくぼみ */
+export function stucco(base = '#e9e4d8') {
+  return material('stucco', '', () => {
+    const W = dim(1024), S = layer(W, W, 2.4, 2.4), { h, t, r } = S;
+    const b = fbm(W, W, 22, 22, 4, 0.58, 813);
+    const fine = fbm(W, W, W >> 2, W >> 2, 1, 0.5, 9), low = fbm(W, W, 5, 5, 3, 0.5, 812);
+    for (let i = 0; i < h.length; i++) {
+      const v = b[i], flat = v > 0.1 ? 0.1 + (v - 0.1) * 0.18 : v;   // 山のてっぺんは押さえられて平ら
+      const pit = v < 0 ? -v : 0;
+      h[i] = 1.5 * flat + 0.1 * fine[i];
+      t[i] = 1 - 0.07 * pit + 0.012 * fine[i] + 0.015 * low[i];
+      r[i] = 0.9 + 0.06 * pit - (v > 0.1 ? 0.05 : 0);
+    }
+    S.gain = 2;
+    normTone(S);
+    return S;
+  }, rgb(base));
+}
+
+/** 窯業系サイディング（横張り。働き幅 455mm、縦の継ぎ目＝シーリングが 3030mm ごと）。石目調の細かい凹凸 */
+export function sidingCeramic(base = '#e6e2da') {
+  const b = rgb(base);
+  return material('sidingCeramic', '', () => {
+    const W = dim(1024), H = dim(512), S = layer(W, H, 3.03, 0.91), { h, t, r, pu, pv } = S, rnd = rng(53);
+    const seal = new Float32Array(W * H); S.masks = [seal];
+    const emb = fbm(W, H, 60, 18, 4, 0.6, 531), fine = fbm(W, H, W >> 2, H >> 2, 1, 0.5, 532), low = fbm(W, H, 4, 2, 3, 0.5, 533);
+    // 横の合いじゃくり目地：幅 10mm ほどのへこみ。上の板の下端は面取り、下の板の上端はほぼ直角
+    const gw = Math.max(9, 4 * pv), ch = Math.max(3, 1.4 * pv);
+    const gp = profile(H, pv, (p) => { const q = p % 455; if (q < gw) return q < ch ? -(q / ch) : -1; if (q < gw + ch * 2) return -(1 - (q - gw) / (ch * 2)); return 0; });
+    // 縦のシーリング：幅 10mm、少しへこむ
+    const sh = Math.max(5, 1.5 * pu);
+    const sp = profile(W, pu, (p) => (Math.min(p, 3030 - p) < sh ? 1 : 0));
+    const bt = [1 + (rnd() - 0.5) * 0.02, 1 + (rnd() - 0.5) * 0.02];
+    for (let y = 0, i = 0; y < H; y++) {
+      const g = -gp[y], tb = bt[Math.min(1, ((y + 0.5) * pv / 455) | 0)];
+      for (let x = 0; x < W; x++, i++) {
+        const s = sp[x], v = emb[i], flat = v > 0.15 ? 0.15 + (v - 0.15) * 0.25 : v, pit = v < 0 ? -v : 0;
+        const face = (0.9 * flat + 0.08 * fine[i]) * (1 - g) - 4.0 * g;
+        seal[i] = s;
+        h[i] = face * (1 - s) + (-1.8 - 2.2 * g) * s;
+        t[i] = (tb * (1 - 0.06 * pit + 0.012 * fine[i] + 0.012 * low[i])) * (1 - s) * (1 - 0.3 * g) + s * (1 - 0.3 * g);
+        r[i] = (0.84 + 0.08 * pit) * (1 - s) + 0.6 * s;
+      }
+    }
+    S.gain = 1.5;
+    return S;
+  }, b, [mixRgb(b, [150, 150, 146], 0.3)], true);
+}
+
+/** 金属サイディング（ガルバリウム・縦張り。働き幅 約380mm、細いリブ入り） */
+export function sidingMetal(base = '#3c4148') {
+  return material('sidingMetal', '', () => {
+    const W = dim(256), H = dim(256), S = layer(W, H, 0.38, 1), { h, t, r, pu } = S;
+    const m = S.m = new Float32Array(W * H);
+    const jw = Math.max(6, 2.2 * pu), ch = Math.max(2.5, 1.5 * pu), rw = Math.max(5, 2.6 * pu);
+    // 断面：両端がはぜの目地（深い溝）、途中に細い山形のリブ3本
+    const hp = profile(W, pu, (p) => {
+      const d = Math.min(p, 380 - p);
+      let z = d < jw ? -5 : d < jw + ch ? -5 * (1 - (d - jw) / ch) : 0;
+      for (const c of [95, 190, 285]) { const e = Math.abs(p - c); if (e < rw) z += 1.5 * (1 - e / rw); }
+      return z;
+    });
+    const mot = fbm(W, H, 12, 3, 3, 0.55, 591), low = fbm(W, H, 2, 2, 2, 0.5, 592);
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+      const z = hp[x], g = z < 0 ? -z / 5 : 0;
+      h[i] = z + 0.03 * low[i];
+      t[i] = (1 + 0.02 * mot[i]) * (1 - 0.35 * g);
+      r[i] = 0.4 + 0.05 * mot[i] + 0.2 * g;
+      m[i] = 0.6;
+    }
+    S.gain = 1.5;
+    return S;
+  }, rgb(base));
+}
+
+/** 屋根（ガルバリウムの立平葺き）。はぜ（立ち上がり）が約 0.4m おき。axis='u' なら u 方向に並び、筋は v に沿って流れる */
+export function roofing(base = '#55595f', axis = 'u') {
+  const sw = axis === 'v';
+  return material('roofing', axis, () => {
+    const W = dim(512), S = layer(W, W, 1.6, 1.6), { h, t, r, pu } = S;
+    const m = S.m = new Float32Array(W * W);
+    const top = Math.max(5, 1.3 * pu), foot = top + Math.max(4, 1.3 * pu);
+    const hp = profile(W, pu, (p) => { const e = Math.abs((p % 400) - 200); return 6 * sat((foot - e) / (foot - top)); });
+    const tp = profile(W, pu, (p) => { const e = Math.abs((p % 400) - 200); return e > foot && e < foot + 14 ? 1 - (e - foot) / 14 : 0; });
+    const st = fbm(W, W, sw ? 4 : 40, sw ? 40 : 4, 3, 0.55, 971), low = fbm(W, W, 3, 3, 3, 0.5, 972);
+    for (let y = 0, i = 0; y < W; y++) for (let x = 0; x < W; x++, i++) {
+      const a = sw ? y : x, z = hp[a];
+      h[i] = z + 0.35 * low[i];                                     // 板のわずかな波打ち
+      t[i] = (1 + 0.025 * st[i] + 0.015 * low[i]) * (1 - 0.14 * tp[a]);
+      r[i] = 0.44 + 0.05 * st[i] + 0.03 * low[i];
+      m[i] = 0.45;
+    }
+    S.gain = 2;
+    return S;
+  }, rgb(base));
+}
+
+// ───────────────────────── 地面 ─────────────────────────
+/** アスファルト舗装。黒い下地に明るい砕石の粒、広いむら */
+export function asphalt(base = '#55585c') {
+  return material('asphalt', '', () => {
+    const W = dim(1024), S = layer(W, W, 4, 4), { h, t, r, pu } = S, rnd = rng(131);
+    const low = fbm(W, W, 3, 3, 5, 0.55, 7), fine = fbm(W, W, W >> 2, W >> 2, 1, 0.5, 9), mid = fbm(W, W, 48, 48, 2, 0.5, 8);
+    for (let i = 0; i < h.length; i++) {
+      h[i] = -0.7 + 0.35 * fine[i] + 0.25 * mid[i];
+      t[i] = 0.78 + 0.06 * fine[i] + 0.03 * low[i] + 0.03 * mid[i];
+      r[i] = 0.93 - 0.04 * low[i];
+    }
+    // 砕石：転圧で頭が平らにそろっている
+    for (let k = 0; k < 85000; k++) {
+      const u = rnd(), rm = 2 + 5.5 * u * u * u, rx = Math.max(0.85, rm / pu), ry = rx * (0.6 + 0.4 * rnd());
+      const cx = rnd() * W, cy = rnd() * W, lw = low[((cy | 0) % W) * W + ((cx | 0) % W)];
+      const br = rnd(), tone = (0.86 + 0.22 * br + (br > 0.93 ? 0.35 : 0)) * (1 + 0.03 * lw), top = 0.1 * rnd();
+      blob(S, cx, cy, rx, ry, rnd() * 3.14, (i, q) => { const z = top - 0.25 * q * q; if (z > h[i]) { h[i] = z; t[i] = tone; r[i] = 0.8; } });
+    }
+    S.gain = 2;
+    normTone(S);
+    return S;
+  }, rgb(base));
+}
+
+/** 土間コンクリート（金ごて押さえ）。雲のようなしみ、こての跡、ごく小さな気泡の穴 */
+export function concrete(base = '#b9b6ad') {
+  return material('concrete', '', () => {
+    const W = dim(1024), S = layer(W, W, 4, 4), { h, t, r, pu } = S, rnd = rng(151);
+    const wx = fbm(W, W, 5, 5, 3, 0.5, 811), wy = fbm(W, W, 5, 5, 3, 0.5, 812);
+    const cloud = warp(fbm(W, W, 6, 6, 5, 0.62, 1513), W, W, wx, wy, W * 0.035);
+    const fine = fbm(W, W, W >> 2, W >> 2, 1, 0.5, 9), sweep = fbm(W, W, 10, 48, 2, 0.5, 1515);
+    for (let i = 0; i < h.length; i++) {
+      const c = cloud[i], sw = sweep[(i + (wx[i] * 30 | 0) * W + W * W) % (W * W)];   // こての跡はゆるく曲がる
+      h[i] = 0.5 * wy[i] + 0.1 * sw + 0.06 * fine[i];
+      t[i] = 1 + 0.045 * c + 0.02 * sw + 0.012 * fine[i] - 0.03 * smooth(0.5, 1.1, c);
+      r[i] = 0.68 + 0.1 * c + 0.04 * fine[i];
+    }
+    for (let k = 0; k < 900; k++) {                                 // 気泡の穴
+      const rp = Math.max(0.9, (1.5 + 3 * rnd() * rnd()) / pu);
+      blob(S, rnd() * W, rnd() * W, rp, rp * (0.7 + 0.3 * rnd()), rnd() * 3.14, (i, q) => { h[i] -= 0.8 * (1 - q); t[i] *= 0.8 + 0.2 * q; r[i] = 0.9; });
+    }
+    S.gain = 4;
+    normTone(S);
+    return S;
+  }, rgb(base));
+}
+
+/** 砂利まじりの締まった地面（敷地の外まわり）。土の下地に大小の石 */
+export function gravel(base = '#8d8d89') {
+  return material('gravel', '', () => {
+    const W = dim(1024), S = layer(W, W, 4, 4), { h, t, r, pu } = S, rnd = rng(97);
+    const hue = S.hue = new Float32Array(W * W);
+    const low = fbm(W, W, 3, 3, 5, 0.55, 7), fine = fbm(W, W, W >> 2, W >> 2, 1, 0.5, 9), mid = fbm(W, W, 48, 48, 2, 0.5, 8);
+    for (let i = 0; i < h.length; i++) {
+      h[i] = 0.6 * fine[i] + 0.8 * mid[i];
+      t[i] = 0.8 + 0.07 * fine[i] + 0.05 * mid[i] + 0.03 * low[i];
+      r[i] = 0.96; hue[i] = 0.035;
+    }
+    for (let k = 0; k < 52000; k++) {
+      const u = rnd(), rm = 4.5 + 15 * u * u * u, rx = Math.max(0.9, rm / pu), ry = rx * (0.55 + 0.45 * rnd());
+      const cx = rnd() * W, cy = rnd() * W, lw = low[((cy | 0) % W) * W + ((cx | 0) % W)];
+      if (rm > 8 && rnd() < 0.5 - 0.6 * mid[((cy | 0) % W) * W + ((cx | 0) % W)]) continue;   // 大きい石は場所によってまばら
+      const top = rm * (0.12 + 0.16 * rnd()), tone = (0.84 + 0.34 * rnd()) * (1 + 0.03 * lw), hu = (rnd() - 0.4) * 0.07, ro = 0.82 + 0.14 * rnd();
+      blob(S, cx, cy, rx, ry, rnd() * 3.14, (i, q) => {
+        const z = top * Math.pow(1 - q, 0.6) - 0.3;
+        if (z > h[i]) { h[i] = z; t[i] = tone * (0.86 + 0.14 * (1 - q)); r[i] = ro; hue[i] = hu; }
+      });
+    }
+    S.gain = 1;
+    normTone(S);
+    return S;
+  }, rgb(base));
+}
+
+// ───────────────────────── 近所の建物 ─────────────────────────
+/**
+ * 近所の建物の外壁。1枚 = 幅 3.6m × 高さ 2.9m（1階ぶん）に引き違い窓が2つ。
+ * ガラスはつやつや（粗さ 0.08）で空を映す。カーテンの有無と壁の仕上げは色ごとに3通り
+ */
 export function facade(base, win = '#3b4a57') {
-  const W = 256, H = 256, [c, g] = canvas(W, H), r = rng(79 + base.length + base.charCodeAt(2));
-  g.fillStyle = base; g.fillRect(0, 0, W, H);
-  speckle(g, W, H, r, 10, 2);
-  g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(0, H - 4, W, 4);
-  for (const x of [40, 150]) {
-    g.fillStyle = '#e9e9e6'; g.fillRect(x - 4, 76, 78, 98);
-    g.fillStyle = win; g.fillRect(x, 80, 70, 90);
-    g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x, 80, 34, 90);
-    g.fillStyle = '#e9e9e6'; g.fillRect(x + 34, 80, 2, 90);
-  }
-  return tex(c, 3.6, 2.9);
+  const key = String(base); let hs = 0;
+  for (let i = 0; i < key.length; i++) hs = (hs * 31 + key.charCodeAt(i)) >>> 0;
+  const variant = hs % 3, b = rgb(base), wc = rgb(win);
+  return material('facade', variant, () => {
+    const W = dim(512), S = layer(W, W, 3.6, 2.9), { h, t, r, pu, pv } = S, n = W * W;
+    const m = S.m = new Float32Array(n), mF = new Float32Array(n), mG = new Float32Array(n), mC = new Float32Array(n);
+    S.masks = [mF, mG, mC];
+    const px = (pu + pv) / 2;
+    const emb = fbm(W, W, 48, 40, 3, 0.6, 791), low = fbm(W, W, 3, 3, 3, 0.5, 792), streak = fbm(W, W, 72, 2, 2, 0.6, 793);
+    const boards = variant === 1;                                   // 1 は横張りサイディング、ほかは塗り壁
+    const bp = profile(W, pv, (p) => { const q = p % (2900 / 6); return q < Math.max(12, 2.2 * pv) ? 1 : 0; });
+    const CUR = [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 1]][variant];  // カーテンを閉めている窓（左右2枚×2窓）
+    const cv = 1470, ay = 550, ax = 530, fw = 48, mw = 22;          // 窓の中心高さ、半分の高さ・幅、枠・召し合わせの幅(mm)
+    for (let y = 0, i = 0; y < W; y++) {
+      const v = (y + 0.5) * pv, g = boards ? bp[y] : 0;
+      for (let x = 0; x < W; x++, i++) {
+        const u = (x + 0.5) * pu, k = u < 1800 ? 0 : 1, cu = k ? 2700 : 900, du = u - cu, dv = v - cv, adu = Math.abs(du);
+        const dOut = Math.max(adu - ax, Math.abs(dv) - ay);          // 窓枠の外形までの距離（中は負）
+        const inside = sat(0.5 - dOut / px);
+        const glass = sat(0.5 - (dOut + fw) / px) * sat((adu - mw) / px + 0.5);
+        // 窓台（下枠の水切り）
+        const sill = sat(0.5 - Math.max(adu - ax - 35, Math.abs(dv + ay + 22) - 22) / px) * (1 - inside);
+        const frame = Math.max(inside - glass, sill);
+        // 窓の下の雨だれ汚れ
+        const below = -dv - ay - 44, dirt = below > 0 && adu < ax + 90 ? Math.exp(-below / 380) * sat(below / 30) * sat(0.15 + 0.9 * streak[i]) * (0.35 + 0.65 * sat((adu - ax + 140) / 140)) * sat((ax + 90 - adu) / 80) : 0;
+        const e = emb[i], wallH = boards ? (0.5 * e) * (1 - g) - 5 * g : 1.6 * (e > 0.1 ? 0.1 + (e - 0.1) * 0.2 : e);
+        const wall = 1 - inside - sill > 0 ? 1 - inside - sill : 0;
+        const pane = k * 2 + (du > 0 ? 1 : 0), cur = CUR[pane] * glass;
+        mF[i] = frame; mG[i] = glass - cur; mC[i] = cur;
+        h[i] = wallH * wall + 7 * frame + sill * 4 - 7 * glass + glass * (du * (pane % 2 ? 0.004 : -0.003) + dv * (pane - 1.5) * 0.002);
+        t[i] = wall * (1 + 0.02 * e + 0.015 * low[i] - 0.16 * dirt - (boards ? 0.22 * g : 0)) + frame + (glass - cur)
+          + cur * (1 + 0.07 * Math.sin(u / 62 * 6.2831853 + 2 * low[i]));   // カーテンのひだ
+        r[i] = wall * (0.88 + 0.06 * dirt) + frame * 0.42 + glass * 0.08;
+        m[i] = frame * 0.55 + (glass - cur) * 0.8;
+      }
+    }
+    S.gain = 1;
+    return S;
+  }, b, [[196, 198, 198], mixRgb(wc, [205, 222, 235], 0.45), [176, 172, 160]], true);
 }
 
+// ───────────────────────── 空（予備） ─────────────────────────
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
 /** 空（上が濃い青、地平線が白っぽい）。球の内側に貼る */
 export function sky(top = '#5d9fe0', horizon = '#dcecf7', low = '#cfd6d8', ground = '#8d9590') {
   const [c, g] = canvas(16, 256);

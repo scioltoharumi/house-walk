@@ -4,7 +4,7 @@
  *   node scripts/check.mjs                 全項目
  *   node scripts/check.mjs --only=歩行     名前の一部で絞る（カンマ区切りで複数可。例: --only=スクショ,窓）
  *
- * 項目: 起動 / 歩行 / スクショ / メモ / 計測 / 家具 / 色 / 窓
+ * 項目: 起動 / 歩行 / スクショ / メモ / 計測 / 家具 / 色 / 窓 / 俯瞰
  * 環境変数:
  *   BASE_URL     あればその URL を検査し、サーバーは立てない（公開 URL の検査用）
  *   SHOT_DIR     スクリーンショットの保存先（既定: os.tmpdir()/house-walk-shots）
@@ -515,6 +515,58 @@ try {
     check("窓: 窓を追加すると winEdits が増える", keyCount(s2.winEdits) > before, `キーの数 ${before} → ${keyCount(s2.winEdits)} winEdits=${js(s2.winEdits)}`);
     await shot("13-追加した窓");
     await ev(`(() => { const b = document.querySelector("#winClose"); if (b) b.click(); return true; })()`);
+  });
+
+  // I. 俯瞰（上から見る）と、大きさの目安の人
+  section("俯瞰", ["o", "上から", "overhead", "人"], async () => {
+    await fresh();
+    await tp(1.5, 4.7, 3.042);
+    await click("#overBtn");
+    await sleep(300);
+    let s = await state();
+    check("俯瞰: 「上から」で俯瞰になり、いる階（2階）を見せる", s.overhead === true && s.viewL === 1, `overhead=${s.overhead} viewL=${s.viewL}`);
+    check("俯瞰: 見ている階の壁を低く切り、上の階を隠す", s.wallsCut === 1 && s.hidden > 0, `wallsCut=${s.wallsCut} hidden=${s.hidden}`);
+    check("俯瞰: 操作ボタン #overCtl が出る", await ev(isOpen("#overCtl")));
+    // 画面をドラッグすると、見ている点が動く（中央に固定されない）
+    const drag = (x0, y0, x1, y1, button = 0) => ev(`(() => { const c = document.querySelector("#view");
+      const f = (t, x, y, b) => c.dispatchEvent(new PointerEvent(t, { pointerId: 7, pointerType: "mouse", isPrimary: true, clientX: x, clientY: y, button: ${button}, buttons: b, bubbles: true }));
+      f("pointerdown", ${x0}, ${y0}, 1); for (let i = 1; i <= 8; i++) f("pointermove", ${x0} + (${x1} - ${x0}) * i / 8, ${y0} + (${y1} - ${y0}) * i / 8, 1); f("pointerup", ${x1}, ${y1}, 0); return true; })()`);
+    const o0 = s.orbit;
+    await drag(600, 400, 760, 470);
+    s = await state();
+    const moved = Math.hypot(s.orbit.tx - o0.tx, s.orbit.tz - o0.tz);
+    check("俯瞰: ドラッグで見ている場所が動く", moved > 0.5 && Math.abs(s.orbit.dist - o0.dist) < 1e-6 && Math.abs(s.orbit.az - o0.az) < 1e-6,
+      `動いた距離=${moved.toFixed(2)}m dist ${o0.dist.toFixed(2)}→${s.orbit.dist.toFixed(2)}`);
+    await ev(`(document.querySelector("#view").dispatchEvent(new WheelEvent("wheel", { deltaY: -400, clientX: 500, clientY: 300, bubbles: true, cancelable: true })), true)`);
+    const z = await state();
+    check("俯瞰: ホイールで拡大する", z.orbit.dist < s.orbit.dist - 1, `dist ${s.orbit.dist.toFixed(2)}→${z.orbit.dist.toFixed(2)}`);
+    await drag(600, 400, 700, 400, 2);
+    const r = await state();
+    check("俯瞰: 右ドラッグで回る", Math.abs(r.orbit.az - z.orbit.az) > 0.2, `az ${z.orbit.az.toFixed(2)}→${r.orbit.az.toFixed(2)}`);
+    await click("#ovFit");
+    const back = await waitFor(`(() => { const o = window.__hw.state().orbit; return Math.abs(o.tx - 1.6875) < 0.05 && Math.abs(o.tz - 4.925) < 0.05; })()`, 8000);
+    check("俯瞰: 「全体を表示」で建物の中央へ戻る", back);
+    await click("#ovCut");
+    check("俯瞰: 「壁を高く」で壁を切らない表示になる", (await state()).wallsCut === -1);
+    await click("#ovCut");
+    await shot("14-俯瞰-2階");
+    const before = await player();
+    const tapped = await tapWorld(1.9, 3.05, 5.6);
+    const after = await player();
+    check("俯瞰: 床をタップすると人がそこへ移る", tapped === true && Math.hypot(after.x - 1.9, after.z - 5.6) < 0.1, `(${before.x.toFixed(2)}, ${before.z.toFixed(2)}) → (${after.x.toFixed(2)}, ${after.z.toFixed(2)})`);
+    await click("#overBtn");
+    s = await state();
+    check("俯瞰: 「中へ」で歩く表示に戻り、壁も元に戻る", s.overhead === false && s.wallsCut === -1 && s.hidden === 0, `overhead=${s.overhead} wallsCut=${s.wallsCut} hidden=${s.hidden}`);
+    // 人（大人と3歳の子ども）
+    const ppl = await ev(`JSON.parse(JSON.stringify(window.__hw.people()))`);
+    check("人: 大人と子どもが2階に立っている", !!ppl.adult && !!ppl.child && Math.abs(ppl.adult.feet - 3.042) < TOL && Math.abs(ppl.child.feet - 3.042) < TOL, js(ppl));
+    await tp(2.0, 4.9, 0.461, 0, 0);
+    await ev(`(window.__hw.putPerson("child"), true)`);
+    const p2 = await ev(`JSON.parse(JSON.stringify(window.__hw.people()))`);
+    check("人: 「目の前に立たせる」で、いる階へ移る", Math.abs(p2.child.feet - 0.461) < TOL && Math.hypot(p2.child.x - 2.0, p2.child.z - 4.9) < 1.7, js(p2.child));
+    await load();
+    const p3 = await ev(`JSON.parse(JSON.stringify(window.__hw.people()))`);
+    check("人: 再読み込み後も場所が残る", Math.abs(p3.child.feet - 0.461) < TOL && Math.abs(p3.child.x - p2.child.x) < 1e-6, js(p3.child));
   });
 
   /* ---------- 実行 ---------- */
