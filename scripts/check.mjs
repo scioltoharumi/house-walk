@@ -555,6 +555,15 @@ try {
     const after = await player();
     check("俯瞰: 床をタップすると人がそこへ移る", tapped === true && Math.hypot(after.x - 1.9, after.z - 5.6) < 0.1, `(${before.x.toFixed(2)}, ${before.z.toFixed(2)}) → (${after.x.toFixed(2)}, ${after.z.toFixed(2)})`);
     await click("#overBtn");
+    // 後ろから見る
+    await click("#backBtn");
+    await sleep(300);
+    const th = await ev(`(() => { const s = __hw.state(), c = __hw.camera?.position; return { third: document.querySelector('#backBtn').classList.contains('on'), eye: s.eyeAboveFloor }; })()`);
+    check("後ろから: ボタンで切り替わり、カメラが頭より上に来る", th.third && th.eye > 1700, JSON.stringify(th));
+    await click("#backBtn");
+    await sleep(300);
+    const th2 = await ev(`({ third: document.querySelector('#backBtn').classList.contains('on'), eye: __hw.state().eyeAboveFloor })`);
+    check("後ろから: もう一度押すと目線に戻る", !th2.third && th2.eye < 1700, JSON.stringify(th2));
     s = await state();
     check("俯瞰: 「中へ」で歩く表示に戻り、壁も元に戻る", s.overhead === false && s.wallsCut === -1 && s.hidden === 0, `overhead=${s.overhead} wallsCut=${s.wallsCut} hidden=${s.hidden}`);
     // 人（大人と3歳の子ども）

@@ -25,13 +25,14 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .modes { display: flex; overflow: hidden; margin-left: auto; }
   .modes button { border: 0; background: transparent; padding: 0 12px; min-width: 48px; height: 44px; white-space: nowrap; }
-  .modes button.on, .spots button.on, #overBtn.on { background: var(--accent); color: #fff; }
+  .modes button.on, .spots button.on, #overBtn.on, #backBtn.on { background: var(--accent); color: #fff; }
   #menuBtn { border: 0; padding: 0 12px; height: 44px; font-weight: 600; white-space: nowrap; flex: none; }
   .spots { position: fixed; left: calc(8px + var(--sl)); top: calc(60px + var(--st)); display: flex; flex-direction: column; overflow: hidden; }
   .spots button { border: 0; background: transparent; width: 48px; height: 44px; font-weight: 600; }
   .spots button + button { border-top: 1px solid var(--line); }
-  #overBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
+  #overBtn, #backBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
     border: 0; font-weight: 600; font-size: 13px; padding: 0; }
+  #backBtn { top: calc(298px + var(--st)); }
   #map { position: fixed; right: calc(8px + var(--sr)); top: calc(60px + var(--st)); width: 104px; height: 245px; touch-action: none; }
   #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
     background: rgba(255,255,255,.9); box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
@@ -154,6 +155,7 @@
   <button data-spot="0">外</button>
 </div>
 <button id="overBtn" class="chip" aria-label="上から見る" aria-pressed="false">上から</button>
+<button id="backBtn" class="chip" aria-label="自分の後ろから見る" aria-pressed="false">後ろ</button>
 <canvas id="map" class="chip"></canvas>
 
 <div id="overCtl" hidden>
@@ -283,6 +285,7 @@
       <li>スマホ：左下の丸を倒して歩く。画面をなぞって見回す。</li>
       <li>右上の小さい間取り図をタップすると、その場所へ移動する。左の「3F〜外」で階を移る。</li>
       <li>左の「上から」：天井を外して上から見る。指1本（PC はドラッグ）で動かす。2本指でつまんで拡大、ひねって回す（PC はホイールで拡大、右ドラッグで回す・傾ける）。左下のボタンで、回す・真上から見る・壁の高さを変える・全体を映す。床をタップすると人がそこへ移動し、「中へ」を押すとその場所に立つ。</li>
+      <li>左の「後ろ」（PC は <kbd>V</kbd>）：自分の後ろ姿ごしに見る。部屋の中での人の大きさがわかる。もう一度押すと目線に戻る。</li>
       <li>ドアは近づくと開く。</li>
       <li>「メモ」：場所をタップして気づきを書く。「計測」：2点をタップして距離を測る。「色」：色を選んで面をタップ。「窓」：窓をタップして動かす、壁をタップして窓を足す。</li>
       <li>メモ・色・窓の変更は、この端末のブラウザに保存される。ほかの端末には移らない。</li>

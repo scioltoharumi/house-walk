@@ -38,7 +38,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', around: true, fov: 70, panini: true, cut: true, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', around: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -803,6 +803,23 @@ function roomAt(x, y, z) {
 // 朝夕は光そのものが弱いので、そのぶんも上げる（目が慣れるのと同じ）
 const expTarget = () => (overhead ? LIGHT.expOver : roomName() === '外' ? LIGHT.expOut : LIGHT.expIn) * (1 + 0.8 * (1 - sunLow));
 
+const BACK = 1.7;   // 後ろから見るときの、頭からカメラまでの距離
+let backD = BACK;
+/** (x,y,z) から (dx,dy,dz) の向きへ、何にも当たらずに下がれる距離（最大 max） */
+function backRoom(x, y, z, dx, dy, dz, max) {
+  let best = max + 0.2;
+  const ax = (o, d, lo, hi, t) => {   // 1方向ぶんの出入り（t = [入る, 出る] を狭める）
+    if (Math.abs(d) < 1e-6) return o > lo && o < hi;
+    let a = (lo - o) / d, b = (hi - o) / d; if (a > b) [a, b] = [b, a];
+    if (a > t[0]) t[0] = a; if (b < t[1]) t[1] = b; return t[0] <= t[1];
+  };
+  for (const c of colliders) {
+    if (!active(c)) continue;
+    const t = [0, best];
+    if (ax(x, dx, c.x0, c.x1, t) && ax(y, dy, c.y0, c.y1, t) && ax(z, dz, c.z0, c.z1, t) && t[0] < best) best = t[0];
+  }
+  return clamp(best - 0.2, 0.05, max);
+}
 function syncCamera(snap) {
   const target = player.feet + eyeH();
   if (snap) { player.eyeY = target; exposure = expTarget(); invalidate(); }
@@ -810,12 +827,21 @@ function syncCamera(snap) {
     const ty = orbitTy();
     orbit.ty = snap || Math.abs(ty - orbit.ty) < 0.01 ? ty : orbit.ty + (ty - orbit.ty) * 0.2;
     placeOrbit();
+  } else if (settings.third) {
+    // 後ろから：頭の少し上を軸にして、見ている向きの逆へ下がる。壁や家具に当たるなら、その手前まで寄る
+    const cp = Math.cos(player.pitch), bx = Math.sin(player.yaw) * cp, by = -Math.sin(player.pitch), bz = Math.cos(player.yaw) * cp;
+    const py = player.eyeY + 0.24, want = backRoom(player.x, py, player.z, bx, by, bz, BACK);
+    backD = snap || want < backD ? want : backD + (want - backD) * 0.15;
+    if (Math.abs(want - backD) > 0.002) invalidate(); else backD = want;
+    camera.position.set(player.x + bx * backD, py + by * backD, player.z + bz * backD);
+    camera.rotation.set(player.pitch, player.yaw, 0);
   } else {
     camera.position.set(player.x, player.eyeY, player.z);
     camera.rotation.set(player.pitch, player.yaw, 0);
   }
-  figure.visible = overhead;
-  if (overhead) {
+  const showFig = overhead || (settings.third && backD > 0.8);   // 近すぎるときは、頭で前が見えなくなるので隠す
+  if (figure.visible !== showFig) { figure.visible = showFig; shadowDirty = true; }
+  if (showFig) {
     const h = bodyH(), p = figure.position;
     if (p.x !== player.x || p.y !== player.feet || p.z !== player.z || figure.rotation.y !== player.yaw || figure.userData.h !== h) shadowDirty = true;
     figure.position.set(player.x, player.feet, player.z); figure.rotation.y = player.yaw; figure.userData.h = h;
@@ -843,6 +869,7 @@ addEventListener('keydown', (e) => {
   if (typing() || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code.startsWith('Arrow') && onRange()) return;   // スライダーの調整に矢印キーを使えるようにする
   keys.add(e.code);
+  if (e.code === 'KeyV' && !e.repeat) setThird(!(settings.third && !overhead));
   if (e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -1425,10 +1452,24 @@ function setOverhead(on) {
     if (!orbit.set) { orbit.set = true; orbit.az = (canvas.clientWidth || 1) < (canvas.clientHeight || 1) ? 0.3 : 1.15; }
     fitView(false);
   }
-  resize(); syncCamera(true); showOverCtl();
+  resize(); syncCamera(true); showOverCtl(); showThird();
   if (overhead) toast(touch ? '指1本で動かす、2本で拡大・回す。床をタップで人が移動' : 'ドラッグで動かす、右ドラッグで回す、ホイールで拡大', 3500);
 }
 $('#overBtn').addEventListener('click', () => setOverhead(!overhead));
+/** 後ろから見る（自分の後ろ姿ごしに見る）の入り切り */
+function setThird(on) {
+  settings.third = !!on; saveSettings();
+  if (on && overhead) setOverhead(false);
+  showThird(); syncCamera(true);
+  if (on) toast('自分の後ろから見ています。もう一度押すと目線に戻ります', 2500);
+}
+function showThird() {
+  const b = $('#backBtn'), on = settings.third && !overhead;
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  b.setAttribute('aria-label', on ? '自分の目線で見る' : '自分の後ろから見る');
+}
+$('#backBtn').addEventListener('click', () => setThird(!(settings.third && !overhead)));
+showThird();
 function showOverCtl() {
   $('#ovTilt').textContent = (orbitGoal ? orbitGoal.pol : orbit.pol) > 0.3 ? '真上' : '斜め';
   $('#ovCut').textContent = settings.cut ? '壁を高く' : '壁を低く';
@@ -1780,7 +1821,7 @@ window.__hw = {
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
   setMode, over: setOverhead, orbit,
-  set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; if (k === 'cut') applyCut(); if (k === 'people' || k === 'adultH') buildPeople(); updateSun(); },
+  set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'third') { showThird(); syncCamera(true); } if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; if (k === 'cut') applyCut(); if (k === 'people' || k === 'adultH') buildPeople(); updateSun(); },
   tapWorld(x, y, z) {
     syncCamera(true);
     const v = new THREE.Vector3(x, y, z).project(camera);
