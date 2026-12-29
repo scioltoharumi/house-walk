@@ -1,16 +1,17 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.8.1';
-import { createSky, horizonColor } from './sky.js?v=0.8.1';
-import { createFx } from './fx.js?v=0.8.1';
+import * as TEX from './tex.js?v=0.9.0';
+import { createSky, horizonColor } from './sky.js?v=0.9.0';
+import { createFx } from './fx.js?v=0.9.0';
+import { createDay, dayU, installDay } from './day.js?v=0.9.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.8.1';
+} from './plan.js?v=0.9.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.8.1'), optional('./detail/furniture.js?v=0.8.1'), optional('./site.js?v=0.8.1'), optional('./detail/people.js?v=0.8.1'), optional('./detail/stuff.js?v=0.8.1'), optional('./detail/kit.js?v=0.8.1')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.9.0'), optional('./detail/furniture.js?v=0.9.0'), optional('./site.js?v=0.9.0'), optional('./detail/people.js?v=0.9.0'), optional('./detail/stuff.js?v=0.9.0'), optional('./detail/kit.js?v=0.9.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -37,29 +38,36 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 1, gapN: 0, gapE: 0.6, gapS: 1, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
-// v0.8.0 は「南 1m」を「北 1m」として置いていた。その初期値のまま保存された端末は、南へ移す（1回だけ）
-if (!settings.gapFix) { if (settings.gapN === 1 && !settings.gapS) { settings.gapN = 0; settings.gapS = 1; } settings.gapFix = 1; store.set('settings', settings); }
-for (const k of ['gapW', 'gapN', 'gapE', 'gapS']) settings[k] = clamp(+settings[k] || 0, 0, 10);
+// 前の版の初期値のまま保存された端末を、いまの想定に合わせる（1回だけ）。北は道路なので、隣家は置かない
+if (settings.gapFix !== 2) {
+  if (+settings.gapN && !settings.gapS) settings.gapS = 1;
+  if (settings.gapW === 1) settings.gapW = 0.5;
+  if (settings.gapE === 0.6) settings.gapE = 0.3;
+  delete settings.gapN; settings.gapFix = 2; store.set('settings', settings);
+}
+for (const k of ['gapW', 'gapE', 'gapS']) settings[k] = clamp(+settings[k] || 0, 0, 10);
 if (SITE) {
+  // 北の道路は幅 6m（地図データでは約 5.2m）。向こう側の道路の端と建物を、そのぶん北へ動かす
+  SITE.roads[0].poly = SITE.roads[0].poly.map(([x, z]) => [x, z < -5 && Math.abs(x) < 30 ? -6.55 : z]);
+  for (const b of SITE.buildings) if (b.poly.every((p) => p[1] < 0)) b.poly = b.poly.map(([x, z]) => [x, z - 0.9]);
   if (settings.sameNext) {
     // 隣家を、指定の距離に、この家と同じ高さで置く（仮定）。距離は外壁の面から測る。0 は地図どおり
     const top = FL[2] + CH[2] + 0.25, h = T / 2, B = SITE.buildings;
-    const nm = (dir, gap) => `${dir}の隣家（外壁から ${gap}m・高さ ${top.toFixed(1)}m の想定）`;
-    const put = (dir, gap, x0, x1, z0, z1, s) => B.push({ h: top, s, poly: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], name: nm(dir, gap) });
+    const nm = (dir, gap, h2 = top) => `${dir}の隣家（外壁から ${gap}m・高さ ${h2.toFixed(1)}m の想定）`;
+    const put = (dir, gap, x0, x1, z0, z1, s, h2 = top) => B.push({ h: h2, s, poly: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], name: nm(dir, gap, h2) });
     if (settings.gapW) {
       // 西隣は地図に建物があるので、輪郭のまま東西に動かして、いちばん近い所を指定の距離にする
       const mx = (b) => Math.max(...b.poly.map((p) => p[0]));
       const west = B.filter((b) => mx(b) <= 0 && b.poly.some((p) => p[1] < D / 2) && b.poly.some((p) => p[1] > D / 2)).sort((a, b) => mx(b) - mx(a))[0];
-      if (west) { const d = -h - settings.gapW - mx(west); west.poly = west.poly.map(([x, z]) => [x + d, z]); west.h = top; west.name = nm('西', settings.gapW); }
+      if (west) { const d = -h - settings.gapW - mx(west); const m = mx(west); west.poly = west.poly.map(([x, z]) => [(x > m - 0.5 ? m : x) + d, z]); west.h = top; west.name = nm('西', settings.gapW); }
       else put('西', settings.gapW, -h - settings.gapW - 7, -h - settings.gapW, 0.4, D + 0.4, 2);
     }
     if (settings.gapE) { const x0 = W + h + settings.gapE; put('東', settings.gapE, x0, Math.max(x0 + 2, 7.6), 0.4, D + 0.4, 3); }
-    if (settings.gapN) { const z1 = -h - settings.gapN; put('北', settings.gapN, -3, W + 3, Math.min(z1 - 2, -6.2), z1, 1); }
-    if (settings.gapS) { const z0 = D + h + settings.gapS; put('南', settings.gapS, -0.9, W + 3, z0, Math.max(z0 + 2, 14.8), 4); }
+    if (settings.gapS) { const z0 = D + h + settings.gapS; put('南', settings.gapS, -0.9, W + 3, z0, Math.max(z0 + 2, 14.8), 4, settings.southH === 7.3 ? 7.3 : top); }
   }
   for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
 }
@@ -108,6 +116,7 @@ const sunDir = new THREE.Vector3(0, 1, 0);
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envScene = new THREE.Scene(), envSky = createSky(50);
 envSky.uniforms.uEnv.value = 1; envSky.uniforms.uGain.value = LIGHT.env; envScene.add(envSky.mesh);
+installDay();   // 室内の面を「電気をつけない明るさ」で描けるようにする
 let envRT = null, envTimer = 0;
 function bakeEnv() {
   envTimer = 0; dirty = true;
@@ -121,8 +130,8 @@ scene.fog = new THREE.FogExp2(0xdfe9f5, 0.0065);   // 遠くほど空の色に�
 // 空と地面からの照り返し（下からの色は、天井や軒の裏の明るさになる）
 const hemi = new THREE.HemisphereLight(0xf1f3fa, 0xd9cdbb, LIGHT.hemi); scene.add(hemi);
 // 影を落とさない弱い光を2方向から当て、壁の向きごとに明るさを変える（白い面どうしの境目が見えるように）
-const fillA = new THREE.DirectionalLight(0xfff6ea, 0.22); fillA.position.set(-0.55, 0.5, -0.8);
-const fillB = new THREE.DirectionalLight(0xeaf1ff, 0.10); fillB.position.set(0.75, 0.3, 0.45);
+const fillA = new THREE.DirectionalLight(0xfff6ea, 0); fillA.position.set(-0.55, 0.5, -0.8);
+const fillB = new THREE.DirectionalLight(0xeaf1ff, 0); fillB.position.set(0.75, 0.3, 0.45);
 scene.add(fillA, fillB);
 const sun = new THREE.DirectionalLight(0xfff4e2, LIGHT.sun);
 sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.03;
@@ -203,7 +212,6 @@ function applyStyle(id) {
   settings.siding = kind; settings.style = st.id;
 }
 const FACADES = ['#d9d4c8', '#c7c2b8', '#e6e3dc', '#b9b1a4', '#a7adb3', '#d6c9b4', '#8f8a84'].map((c) => out(std(tx(TEX.facade(c)))));
-const EDGE = new THREE.LineBasicMaterial({ color: 0x4d5560 });
 const paintCache = new Map();
 /** 塗った色の材料。outside: 外壁の面（空からの明かりをそのまま受ける） */
 function matFor(color, double, outside) {
@@ -269,7 +277,6 @@ function box(x0, x1, y0, y1, z0, z1, mat, o = {}) {
   (o.parent || curParent).add(m);
   if (o.pick !== false) cur.pick.push(m);
   if (o.collide !== false) cur.col.push({ x0, x1, y0, y1: o.colY1 ?? y1, z0, z1, g: o.g || 'fix' });
-  if (o.edges) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), EDGE));
   return m;
 }
 
@@ -727,6 +734,13 @@ function showStuff() {
 function buildStatic() {
   cur = ST; curParent = staticGroup;
   slabs.forEach(buildSlab);
+  // 天井と壁の境目から日ざしが漏れないように、床・屋根の中に影だけを落とす板を入れる
+  const cast = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.FrontSide });
+  for (const s of slabs) if (s.y0 > 1) {
+    const h = s.y1 - s.y0 - 0.06, m = new THREE.Mesh(new THREE.BoxGeometry(s.x1 - s.x0 - 0.02, h, s.z1 - s.z0 - 0.02), cast);
+    m.position.set((s.x0 + s.x1) / 2, s.y0 + h / 2, (s.z0 + s.z1) / 2); m.castShadow = true;
+    m.userData.lv = s.top === 'roof' ? 3 : s.y1 > FL[2] - 0.01 ? 2 : 1; staticGroup.add(m);
+  }
   stairs.forEach(buildStair);
   fixtures.forEach((f, i) => buildThing(f, i, false));
   furniture.forEach((f, i) => buildThing(f, i, true));
@@ -736,6 +750,7 @@ function buildStatic() {
   siteGroup.visible = settings.around;
 }
 function buildWalls() {
+  resetDay();
   world.remove(wallGroup);
   wallGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   wallGroup = new THREE.Group(); world.add(wallGroup);
@@ -779,7 +794,47 @@ function sunTimes(season) {
   for (let h = 21; h > 12; h -= 1 / 60) if (sunAt(season, h).alt > -0.833 * RAD) { set = h; break; }
   return { rise, set };
 }
+/* 電気をつけないときの明るさ（day.js）。窓・ドア・隣家が変わったら作り直す */
+let day = null, dayKey = '', dayTimer = 0;
+const dayOn = () => !settings.lamp && !!day?.ready;
+function dayGeo() {
+  return { W, D, E, top: FL[2] + CH[2], slabs: slabs.filter((s) => s.top !== 'ground'), walls: walls.map((w, wi) => {
+    const fl = FL[w.L];
+    const holes = effOps(wi).flatMap((op) => (op.kind === 'win' ? op.panes.map(([lo, hi]) => ({ a: op.a, b: op.b, y0: fl + lo, y1: fl + hi, glass: true }))
+      : settings.doorsOpen && !(op.name || '').includes('玄関') ? [{ a: op.a, b: op.b, y0: fl + (op.sill || 0), y1: fl + (op.head || DOOR_H), glass: false }] : []));
+    return { dir: w.dir, at: w.at, a: w.a, b: w.b, y0: w.y0 ?? fl, y1: w.L < 2 ? FL[w.L + 1] : fl + CH[w.L], ext: !!w.ext && w.y0 !== 0, sgn: w.at < 0.01 ? -1 : 1, holes };
+  }) };
+}
+/** 形が変わったかもしれないとき。続けて呼ばれても、落ち着いてから1回だけ作り直す */
+function resetDay() { clearTimeout(dayTimer); dayTimer = setTimeout(makeDay, day ? 500 : 50); }
+function makeDay() {
+  clearTimeout(dayTimer);
+  const key = JSON.stringify([edits, settings.doorsOpen, settings.around]);
+  if (key === dayKey) return;
+  dayKey = key; if (day) day.dispose();
+  const use = SITE && settings.around;
+  day = createDay(dayGeo(), { buildings: use ? SITE.buildings : [], shaded: use ? shaded : () => false });
+  day.onDone = () => { showLamp(); showLux(); invalidate(); };
+  askDay();
+}
+function askDay() { if (!day) return; const s = sunAt(settings.season, settings.hour); day.set({ alt: s.alt, ...s.dir(s.alt) }, sunPlay); }
+function showLamp() {
+  dayU.uDayMix.value = dayOn() ? 1 : 0;
+  world.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.emissive && m.emissive.getHex() === 0xffeecc) m.emissiveIntensity = settings.lamp ? 1 : 0; });
+  $('#lampBtn').textContent = settings.lamp ? '電気：つけている' : '電気：消している'; $('#lampBtn').setAttribute('aria-pressed', !!settings.lamp);
+  invalidate();
+}
+const LUX = [[10, '真っ暗に近い'], [50, '電気が要る暗さ'], [150, '薄暗い。歩くのには困らない'], [300, 'くつろぐには足りる'], [700, '家事や読書もおおむねできる'], [Infinity, '十分に明るい']];
+const roundLux = (v) => (v < 10 ? Math.round(v) : v < 100 ? Math.round(v / 5) * 5 : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 100) * 100);
+const luxHere = () => (day?.ready && roomName() !== '外' ? day.lux(player.x, player.feet + 0.8, player.z) : null);
+function showLux() {
+  if (!sunOpen) return;
+  const v = luxHere();
+  $('#sunLux').textContent = roomName() === '外' ? '' : v === null ? '明るさを計算しています…' : `ここの明るさ（電気なし）：約 ${fmt(roundLux(v))} ルクス・${LUX.find(([m]) => v < m)[1]}`;
+  $('#sunMiniText').textContent = `${SEASON[settings.season].name} ${hhmm(settings.hour)}` + (v === null ? '' : `・${fmt(roundLux(v))} lx`);
+}
 function updateSun() {
+  askDay();
   const now = sunAt(settings.season, settings.hour), up = clamp(now.alt / RAD / 2, 0, 1);   // up: 日の出前・日の入り後は 0
   const alt = Math.max(0.6 * RAD, now.alt), { x, z } = now.dir(alt);
   sunDir.set(x, Math.sin(alt), z).normalize();
@@ -890,7 +945,7 @@ function roomAt(x, y, z) {
 }
 /** いる場所に合う明るさ（露出）。室内は外より暗いので、中にいるときは上げる */
 // 朝夕は光そのものが弱いので、そのぶんも上げる（目が慣れるのと同じ）
-const expTarget = () => (overhead ? (sunOpen && viewL < 3 ? 0.6 : LIGHT.expOver) : roomName() === '外' ? LIGHT.expOut : LIGHT.expIn) * (1 + 0.8 * (1 - sunLow));
+const expTarget = () => (overhead ? (viewL < 3 && (sunOpen || dayOn()) ? 0.75 : LIGHT.expOver) : roomName() === '外' ? LIGHT.expOut : LIGHT.expIn) * (dayOn() && (overhead ? viewL < 3 : roomName() !== '外') ? 1 : 1 + 0.8 * (1 - sunLow));
 
 const BACK = 1.7;   // 後ろから見るときの、頭からカメラまでの距離
 let backD = BACK;
@@ -1435,7 +1490,7 @@ function showSettings() {
   $('#panToggle').checked = !!settings.panini;
   $('#aroundToggle').checked = settings.around;
   $('#nextToggle').checked = !!settings.sameNext; $('#nextRow').hidden = $('#gapRow').hidden = !SITE;
-  for (const s of $$('#gapRow select')) { s.disabled = !settings.sameNext; s.value = String(settings[s.dataset.gap]); }
+  for (const s of $$('#gapRow select')) { s.disabled = !settings.sameNext || (s.dataset.gap === 'southH' && !settings.gapS); s.value = String(settings[s.dataset.gap]); }
   $('#peopleToggle').checked = !!settings.people;
   $('#adultRange').value = settings.adultH; $('#adultOut').textContent = settings.adultH + ' cm';
   $('#peopleBox').hidden = !peopleMod?.buildPerson;
@@ -1454,7 +1509,7 @@ $('#stuffToggle').addEventListener('change', (e) => { settings.stuff = e.target.
 $('#furnToggle').addEventListener('change', (e) => {
   settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true; showStuff(); showSettings();
 });
-$('#doorToggle').addEventListener('change', (e) => { settings.doorsOpen = e.target.checked; saveSettings(); });
+$('#doorToggle').addEventListener('change', (e) => { settings.doorsOpen = e.target.checked; resetDay(); saveSettings(); });
 $('#hourRange').addEventListener('input', (e) => setHour(+e.target.value));
 $('#seasonSel').addEventListener('change', (e) => setSeason(e.target.value));
 
@@ -1508,13 +1563,15 @@ function litTimes(room, season) {
   return out;
 }
 const DIRS = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
-let sunKey = '';
+let sunKey = '', sunMini = false;   // sunMini: 部屋がよく見えるように、細い帯に縮めている
+function setMini(on) { sunMini = on; showSun(); placeStick(); }
 function showSun() {
   if (!sunOpen) return;
+  $('#sunBox').classList.toggle('mini', sunMini); showLux();
   const s = sunAt(settings.season, settings.hour), t = sunTimes(settings.season), deg = Math.round(s.alt / RAD);
   $('#sunRange').value = settings.hour; $('#sunOut').textContent = hhmm(settings.hour);
   $$('#sunSeason button').forEach((b) => { const on = b.dataset.season === settings.season; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-  $('#sunPlay').textContent = sunPlay ? '⏸' : '▶'; $('#sunPlay').setAttribute('aria-label', sunPlay ? '止める' : '一日の動きを再生');
+  for (const b of ['#sunPlay', '#sunMiniPlay'].map($)) { b.textContent = sunPlay ? '⏸' : '▶'; b.setAttribute('aria-label', sunPlay ? '止める' : '一日の動きを再生'); }
   $('#sunNow').textContent = (s.alt > 0 ? `太陽は${DIRS[Math.round(s.bearing / 45) % 8]}・高さ ${deg}°` : '太陽は沈んでいる') + `（日の出 ${hhmm(t.rise)}・日の入り ${hhmm(t.set)}）`;
   const room = roomName(), key = [room, settings.season, settings.around, JSON.stringify(edits)].join('|');
   if (key === sunKey) return;
@@ -1531,7 +1588,7 @@ function showSun() {
 function openSun(on) {
   if (on === sunOpen) return;
   if (on) { if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
-  sunOpen = on; sunKey = '';
+  sunOpen = on; sunMini = false; sunKey = '';
   $('#sunBox').hidden = !on; $('#sunBtn').classList.toggle('on', on); $('#sunBtn').setAttribute('aria-pressed', on);
   if (overhead) applyCut();   // 開いている間は壁を切らない（切ると、本当は壁で止まる光まで入る）
   updateSun(); placeStick(); invalidate();
@@ -1543,18 +1600,21 @@ $('#sunRange').addEventListener('input', (e) => setHour(+e.target.value));
 $('#sunMinus').addEventListener('click', () => setHour(settings.hour - 1 / 6));
 $('#sunPlus').addEventListener('click', () => setHour(settings.hour + 1 / 6));
 $$('#sunSeason button').forEach((b) => b.addEventListener('click', () => setSeason(b.dataset.season)));
-$('#sunPlay').addEventListener('click', () => {
+$('#sunMin').addEventListener('click', () => setMini(true));
+$('#sunMore').addEventListener('click', () => setMini(false));
+$('#lampBtn').addEventListener('click', () => { settings.lamp = !settings.lamp; saveSettings(); showLamp(); });
+for (const b of ['#sunPlay', '#sunMiniPlay'].map($)) b.addEventListener('click', () => {
   if (sunPlay) { sunPlay = false; saveSettings(); showSun(); return; }
   const t = sunTimes(settings.season);
   if (settings.hour < t.rise - 0.01 || settings.hour > t.set - 0.2) setHour(t.rise);
-  sunPlay = true; showSun();
+  sunPlay = true; setMini(true);   // 再生中は部屋が見えるように縮める
 });
 /** 再生中：1秒でおよそ1時間進める。日の入りで止まる */
 let playT = 0;
 function stepSun(dt) {
   if (!sunPlay || (playT += dt) < 0.1) return;
   const h = settings.hour + playT * 0.9, end = sunTimes(settings.season).set; playT = 0;
-  if (h >= end) { setHour(end); return; }
+  if (h >= end) { setHour(end); return; }   // 縮めたまま止まる
   setHour(h, true);
 }
 /** デザインの型を選ぶボタン */
@@ -1578,7 +1638,7 @@ $('#qualityToggle').addEventListener('change', (e) => { settings.quality = e.tar
 // 建物を建て直すので、保存してから読み込み直す
 for (const s of $$('#gapRow select')) s.addEventListener('change', () => { settings[s.dataset.gap] = +s.value; saveSettings(); location.reload(); });
 $('#nextToggle').addEventListener('change', (e) => { settings.sameNext = e.target.checked; saveSettings(); location.reload(); });
-$('#aroundToggle').addEventListener('change', (e) => { settings.around = e.target.checked; siteGroup.visible = settings.around; saveSettings(); shadowDirty = true; });
+$('#aroundToggle').addEventListener('change', (e) => { settings.around = e.target.checked; resetDay(); siteGroup.visible = settings.around; saveSettings(); shadowDirty = true; });
 
 /* ---------- 小さい間取り図 ---------- */
 const mapEl = $('#map'), mctx = mapEl.getContext('2d');
@@ -1991,7 +2051,7 @@ function updateHud() {
   syncLevel();
   $$('#spots button').forEach((b) => { const on = +b.dataset.spot === (outside ? 0 : L + 1); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   if (overhead) showOverCtl();
-  if (sunOpen && !sunKey.startsWith(name + '|')) showSun();
+  if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen) showLux();
   drawMap();
   const r = canvas.getBoundingClientRect();
   const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox'].some((q) => !$(q).hidden);
@@ -2016,7 +2076,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.8.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.9.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2048,6 +2108,7 @@ requestAnimationFrame(frame);
 
 /* ---------- 検査用の入口（scripts/check.mjs が使う）---------- */
 window.__hw = {
+  day: () => { if (dayTimer) makeDay(); day.finish(); return day.stat(); }, luxAt: (x, y, z) => day.lux(x, y, z), dayU,
   ready: true,
   player,
   tp: (x, z, feet, yaw = 0, pitch = 0) => tp(x, z, feet, yaw, pitch),

@@ -36,6 +36,7 @@ export const M = {
   chrome: mat(0xe6e8ea, { rough: 0.12, metal: 1 }),    // 水栓・取っ手
   black: mat(0x1e1f21, { rough: 0.6 }),
   dark: mat(0x3a3d42, { rough: 0.6 }),
+  seam: mat(0x9a9da1, { rough: 0.8 }),   // 扉と本体のすき間（濃くすると、遠目に黒い点線に見える）
   gray: mat(0x9aa0a6, { rough: 0.7 }),
   lightGray: mat(0xd9dcdf, { rough: 0.7 }),
   wood: mat(0xc9a779, { rough: 0.65 }),           // 明るい木目色
