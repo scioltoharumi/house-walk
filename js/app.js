@@ -1,16 +1,16 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js';
-import { createSky, horizonColor } from './sky.js';
-import { createFx } from './fx.js';
+import * as TEX from './tex.js?v=0.6.0';
+import { createSky, horizonColor } from './sky.js?v=0.6.0';
+import { createFx } from './fx.js?v=0.6.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js';
+} from './plan.js?v=0.6.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod] = await Promise.all([optional('./detail/wet.js'), optional('./detail/furniture.js'), optional('./site.js'), optional('./detail/people.js')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod] = await Promise.all([optional('./detail/wet.js?v=0.6.0'), optional('./detail/furniture.js?v=0.6.0'), optional('./site.js?v=0.6.0'), optional('./detail/people.js?v=0.6.0'), optional('./detail/stuff.js?v=0.6.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 if (SITE) for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
@@ -37,7 +37,7 @@ const store = {
 
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
-  height: 170, furniture: true, doorsOpen: false,
+  height: 170, furniture: true, stuff: true, doorsOpen: false,
   hour: 12, season: 'equinox', siding: 'ceramic', around: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
@@ -180,10 +180,11 @@ function worldUV(geo, ox, oy, oz) {
 /* ---------- 建物の組み立て ---------- */
 // 変わらないもの（床・階段・設備・家具・周辺）は1回だけ作り、窓を変えたときは壁だけ作り直す
 const world = new THREE.Group(); scene.add(world);
+const stuffGroup = new THREE.Group();   // 暮らしの持ち物（靴・服・おもちゃなど。家具と一緒に出す）
 const staticGroup = new THREE.Group(), furnGroup = new THREE.Group(), siteGroup = new THREE.Group(), bldgGroup = new THREE.Group();
 siteGroup.add(bldgGroup);
 let wallGroup = new THREE.Group();
-world.add(staticGroup, wallGroup, siteGroup); staticGroup.add(furnGroup);
+world.add(staticGroup, wallGroup, siteGroup); staticGroup.add(furnGroup); world.add(stuffGroup);
 const ST = { col: [], pick: [], map: [[], [], []] };   // 変わらないもの
 let WL = { col: [], pick: [], map: [[], [], []] };     // 壁
 let cur = ST, curParent = staticGroup;
@@ -636,7 +637,7 @@ function orbitMove(x0, y0, x1, y1, change) {
 /** 俯瞰のとき、見せる階より上の物（天井・上の階・屋根・近所の建物）を隠す */
 function applyCut() {
   if (cutLevel() !== wallsCut) { buildWalls(); return; }   // 壁を切る階が変わったら建て直す（その中でもう一度ここへ来る）
-  for (const grp of [staticGroup, furnGroup, wallGroup]) for (const o of grp.children) {
+  for (const grp of [staticGroup, furnGroup, wallGroup, stuffGroup]) for (const o of grp.children) {
     if (o === furnGroup) continue;
     o.visible = !overhead || (o.userData.lv ?? 0) <= viewL;
   }
@@ -652,6 +653,16 @@ function cutMarks() {
   for (const o of marks.children) o.visible = (o.userData.y ?? o.position.y) <= top;
 }
 
+/** 持ち物を出す・隠す（最初に出すときに作る。家具の上に置く物があるので、家具を隠している間は出さない） */
+function showStuff() {
+  const on = !!stuffMod && settings.stuff && settings.furniture;
+  if (on && !stuffGroup.children.length) {
+    try { for (const g of stuffMod.buildStuff({ FL })) stuffGroup.add(g); applyIndoor(stuffGroup); }
+    catch (e) { console.warn('持ち物を作れませんでした', e); }
+    for (const o of stuffGroup.children) o.visible = !overhead || (o.userData.lv ?? 0) <= viewL;
+  }
+  stuffGroup.visible = on; shadowDirty = true; invalidate();
+}
 function buildStatic() {
   cur = ST; curParent = staticGroup;
   slabs.forEach(buildSlab);
@@ -660,6 +671,7 @@ function buildStatic() {
   furniture.forEach((f, i) => buildThing(f, i, true));
   buildSite();
   furnGroup.visible = settings.furniture;
+  showStuff();
   siteGroup.visible = settings.around;
 }
 function buildWalls() {
@@ -1330,6 +1342,7 @@ function showSettings() {
   $('#heightOut').textContent = settings.height + ' cm';
   $('#eyeNote').textContent = `目の高さは床から ${Math.round(eyeH() * 100)} cm。頭がつかえる場所（階段の下など）は通れません。`;
   $('#furnToggle').checked = settings.furniture;
+  $('#stuffToggle').checked = settings.stuff; $('#stuffToggle').disabled = !settings.furniture || !stuffMod;
   $('#doorToggle').checked = settings.doorsOpen;
   $('#hourRange').value = settings.hour;
   const hh = Math.floor(settings.hour), mi = Math.round((settings.hour - hh) * 60);
@@ -1353,8 +1366,9 @@ $('#putAdult').addEventListener('click', () => { $('#panel').hidden = true; putP
 $('#putChild').addEventListener('click', () => { $('#panel').hidden = true; putPerson('child'); });
 $('#fovRange').addEventListener('input', (e) => { settings.fov = +e.target.value; saveSettings(); showSettings(); resize(); });
 $('#panToggle').addEventListener('change', (e) => { settings.panini = e.target.checked; saveSettings(); resize(); });
+$('#stuffToggle').addEventListener('change', (e) => { settings.stuff = e.target.checked; saveSettings(); showStuff(); });
 $('#furnToggle').addEventListener('change', (e) => {
-  settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true;
+  settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true; showStuff(); showSettings();
 });
 $('#doorToggle').addEventListener('change', (e) => { settings.doorsOpen = e.target.checked; saveSettings(); });
 $('#hourRange').addEventListener('input', (e) => { settings.hour = +e.target.value; saveSettings(); showSettings(); updateSun(); });
@@ -1779,6 +1793,24 @@ applyIndoor(staticGroup); applyIndoor(wallGroup);
 applyQuality();
 updateSun();
 renderPalette(); renderChecks(); showSettings(); renderMemoList(); redrawMarks();
+// 新しい版が公開されていたら知らせる（ブラウザが古いファイルを持ち続けることがあるため）
+let verAsked = 0;
+async function checkVersion() {
+  if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
+  verAsked = Date.now();
+  try {
+    const t = await (await fetch(new URL('./plan.js?v=0.6.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const v = /VERSION = '([^']+)'/.exec(t)?.[1];
+    if (!v || v === VERSION) return;
+    const b = document.createElement('button');
+    b.id = 'newVer'; b.className = 'chip'; b.textContent = '新しい版があります。タップして更新';
+    b.style.cssText = 'position:fixed;left:50%;top:calc(60px + env(safe-area-inset-top, 0px));transform:translateX(-50%);z-index:50;border:0;height:44px;padding:0 16px;font-weight:600;background:#1565c0;color:#fff';
+    b.addEventListener('click', () => { const u = new URL(location.href); u.searchParams.set('v', v.split(' ')[0]); location.replace(u); });
+    document.body.appendChild(b);
+  } catch { /* つながらないときは何もしない */ }
+}
+checkVersion();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 $('#ver').textContent = `${VERSION}／図面 2026-12-23 版` + (SITE && SITE.credit ? `／${SITE.credit}` : '');
 tp(spots[0].x, spots[0].z, spots[0].feet, spots[0].yaw, 0);
 setMode('walk');
@@ -1815,13 +1847,13 @@ window.__hw = {
   state: () => ({
     mode, memos, measures: measures.map((q) => ({ mm: q.mm })), paints,
     winEdits: { ...edits.win, ...Object.fromEntries(edits.added.map((a) => [a.id, a])) },
-    furniture: settings.furniture, height: settings.height, settings: { ...settings },
+    furniture: settings.furniture, stuff: stuffGroup.visible, stuffMeshes: stuffGroup.children.reduce((n, g) => n + g.children.length, 0), height: settings.height, settings: { ...settings },
     overhead, viewL, wallsCut, orbit: { ...orbit }, exposure, eyeAboveFloor: Math.round((camera.position.y - player.feet) * 1000), fov: camera.fov, pan: pan.on,
     hidden: [staticGroup, wallGroup].reduce((n, g) => n + g.children.filter((o) => !o.visible).length, 0),
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
   setMode, over: setOverhead, orbit,
-  set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'third') { showThird(); syncCamera(true); } if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; if (k === 'cut') applyCut(); if (k === 'people' || k === 'adultH') buildPeople(); updateSun(); },
+  set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'third') { showThird(); syncCamera(true); } if (k === 'stuff' || k === 'furniture') { furnGroup.visible = settings.furniture; showStuff(); } if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; if (k === 'cut') applyCut(); if (k === 'people' || k === 'adultH') buildPeople(); updateSun(); },
   tapWorld(x, y, z) {
     syncCamera(true);
     const v = new THREE.Vector3(x, y, z).project(camera);

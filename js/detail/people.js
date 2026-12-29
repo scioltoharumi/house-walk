@@ -4,7 +4,7 @@
 // 座標: 原点 = 両足の間の床。+y = 上。-z = 正面（顔の向き）。+x = 本人の右手側。
 // 下の表の数値はすべて「身長に対する割合」。大人と子どもは体つきが違うので表を分けてある。
 // 断面の表は下から上へ [y, 中心x, 中心z, 横半径, 奥行半径]。
-import { THREE, mesh, mat } from './kit.js';
+import { THREE, mesh, mat } from './kit.js?v=0.6.0';
 
 const SKIN = mat(0xe3b898, { rough: 0.75 });
 const SOCK = mat(0xe4e1da, { rough: 0.95 });
