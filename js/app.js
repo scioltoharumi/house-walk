@@ -1,16 +1,16 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.7.0';
-import { createSky, horizonColor } from './sky.js?v=0.7.0';
-import { createFx } from './fx.js?v=0.7.0';
+import * as TEX from './tex.js?v=0.7.1';
+import { createSky, horizonColor } from './sky.js?v=0.7.1';
+import { createFx } from './fx.js?v=0.7.1';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.7.0';
+} from './plan.js?v=0.7.1';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.7.0'), optional('./detail/furniture.js?v=0.7.0'), optional('./site.js?v=0.7.0'), optional('./detail/people.js?v=0.7.0'), optional('./detail/stuff.js?v=0.7.0'), optional('./detail/kit.js?v=0.7.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.7.1'), optional('./detail/furniture.js?v=0.7.1'), optional('./site.js?v=0.7.1'), optional('./detail/people.js?v=0.7.1'), optional('./detail/stuff.js?v=0.7.1'), optional('./detail/kit.js?v=0.7.1')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -37,7 +37,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', around: true, sameNext: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -989,8 +989,10 @@ canvas.addEventListener('pointermove', (e) => {
   if (!look.moved) return;
   if (!overhead) {
     const k = 0.0042;
-    player.yaw -= dx * k;
-    player.pitch = clamp(player.pitch - dy * k, -1.45, 1.45);
+    // 画面をつかんで動かす向き（スマホのスクロールと同じ。右へなぞると景色が右へ動く）。設定で逆にできる
+    const sg = settings.lookFlip ? -1 : 1;
+    player.yaw += dx * k * sg;
+    player.pitch = clamp(player.pitch + dy * k * sg, -1.45, 1.45);
   } else if (look.rot) {
     orbit.az -= dx * 0.006; orbit.pol -= dy * 0.005; clampOrbit(); invalidate();
   } else orbitMove(px, py, e.clientX, e.clientY);
@@ -1387,6 +1389,7 @@ function showSettings() {
   $('#heightOut').textContent = settings.height + ' cm';
   $('#eyeNote').textContent = `目の高さは床から ${Math.round(eyeH() * 100)} cm。頭がつかえる場所（階段の下など）は通れません。`;
   $('#furnToggle').checked = settings.furniture;
+  $('#lookToggle').checked = !!settings.lookFlip;
   $('#stuffToggle').checked = settings.stuff; $('#stuffToggle').disabled = !settings.furniture || !stuffMod;
   $('#doorToggle').checked = settings.doorsOpen;
   $('#hourRange').value = settings.hour;
@@ -1413,6 +1416,7 @@ $('#putAdult').addEventListener('click', () => { $('#panel').hidden = true; putP
 $('#putChild').addEventListener('click', () => { $('#panel').hidden = true; putPerson('child'); });
 $('#fovRange').addEventListener('input', (e) => { settings.fov = +e.target.value; saveSettings(); showSettings(); resize(); });
 $('#panToggle').addEventListener('change', (e) => { settings.panini = e.target.checked; saveSettings(); resize(); });
+$('#lookToggle').addEventListener('change', (e) => { settings.lookFlip = e.target.checked; saveSettings(); });
 $('#stuffToggle').addEventListener('change', (e) => { settings.stuff = e.target.checked; saveSettings(); showStuff(); });
 $('#furnToggle').addEventListener('change', (e) => {
   settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true; showStuff(); showSettings();
@@ -1866,7 +1870,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.7.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.7.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');

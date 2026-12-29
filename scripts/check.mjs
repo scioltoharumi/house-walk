@@ -555,6 +555,12 @@ try {
     const after = await player();
     check("俯瞰: 床をタップすると人がそこへ移る", tapped === true && Math.hypot(after.x - 1.9, after.z - 5.6) < 0.1, `(${before.x.toFixed(2)}, ${before.z.toFixed(2)}) → (${after.x.toFixed(2)}, ${after.z.toFixed(2)})`);
     await click("#overBtn");
+    // 見回す向き（右へなぞると景色が右へ動く＝左を向く）
+    await tp(1.5, 4.7, 3.042, 0, 0);
+    const lk = await ev(`(() => { const c = document.querySelector('#c') || document.querySelector('canvas'), r = c.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const f = (t, dx) => c.dispatchEvent(new PointerEvent(t, { pointerId: 7, pointerType: 'mouse', button: 0, buttons: t === 'pointerup' ? 0 : 1, clientX: x + dx, clientY: y, bubbles: true, isPrimary: true }));
+      const y0 = __hw.player.yaw; f('pointerdown', 0); f('pointermove', 30); f('pointermove', 80); f('pointerup', 80); return { d: __hw.player.yaw - y0 }; })()`);
+    check("見回す: 右へなぞると左を向く（スクロールと同じ向き）", lk.d > 0.01, JSON.stringify(lk));
     // デザインの型
     await click("#menuBtn"); await sleep(200);
     const sy0 = await ev(`({ n: document.querySelectorAll('#styleList .style').length, on: document.querySelector('#styleList .style.on')?.dataset.style })`);

@@ -261,6 +261,7 @@
     <h4>見え方</h4>
     <div class="set"><label for="heightRange">身長</label><input type="range" id="heightRange" min="100" max="195" step="1"><output id="heightOut"></output></div>
     <p class="note" id="eyeNote"></p>
+    <div class="set"><label><input type="checkbox" id="lookToggle"> 見回す向きを逆にする（なぞった向きに顔を向ける）</label></div>
     <div class="set"><label><input type="checkbox" id="furnToggle"> 家具・家電を表示する</label></div>
     <div class="set"><label><input type="checkbox" id="stuffToggle"> 持ち物を置く（靴・服・おもちゃ・台所用品など）</label></div>
     <p class="note">持ち物は、大人2人と3歳の子ども1人の一般的な量の目安です。図面には無く、通れるかどうかの判定にも入りません。</p>
@@ -294,7 +295,7 @@
     <h4>操作</h4>
     <ul class="note">
       <li>PC：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> か矢印キーで歩く。<kbd>Shift</kbd> で速く歩く。マウスのドラッグで見回す。</li>
-      <li>スマホ：左下の丸を倒して歩く。画面をなぞって見回す。</li>
+      <li>スマホ：左下の丸を倒して歩く。画面をなぞって見回す（スクロールと同じで、なぞった向きに景色が動く。設定で逆にできる）。</li>
       <li>右上の小さい間取り図をタップすると、その場所へ移動する。左の「3F〜外」で階を移る。</li>
       <li>左の「上から」：天井を外して上から見る。指1本（PC はドラッグ）で動かす。2本指でつまんで拡大、ひねって回す（PC はホイールで拡大、右ドラッグで回す・傾ける）。左下のボタンで、回す・真上から見る・壁の高さを変える・全体を映す。床をタップすると人がそこへ移動し、「中へ」を押すとその場所に立つ。</li>
       <li>左の「後ろ」（PC は <kbd>V</kbd>）：自分の後ろ姿ごしに見る。部屋の中での人の大きさがわかる。もう一度押すと目線に戻る。</li>
@@ -327,6 +328,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.7.0"></script>
+<script type="module" src="js/app.js?v=0.7.1"></script>
 </body>
 </html>

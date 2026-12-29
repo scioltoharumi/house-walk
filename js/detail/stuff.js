@@ -3,7 +3,7 @@
 // 当たり判定は付けない（歩くと突き抜ける）。物を置いたときの「見た目の狭さ」を確かめるためのもの。
 //
 // 描く数を抑えるため、同じ階・同じ材料の形は1つにまとめる。
-import { THREE, mat, M } from './kit.js?v=0.7.0';
+import { THREE, mat, M } from './kit.js?v=0.7.1';
 
 const col = (hex, rough = 0.85, metal = 0) => mat(hex, { rough, metal });
 
