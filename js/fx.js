@@ -140,10 +140,10 @@ export function createFx(renderer) {
   const U = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { value: v }]));
   const depthU = () => U({ tDepth: null, uNear: 0.05, uFar: 400, uTan: new THREE.Vector2(1, 1) });
 
-  const mAO = (n) => sm(AO_FRAG, { ...depthU(), ...U({ uPx: new THREE.Vector2(), uRadius: 0.7, uPower: 1.5 }) }, { defines: { SAMPLES: n } });
+  const mAO = (n) => sm(AO_FRAG, { ...depthU(), ...U({ uPx: new THREE.Vector2(), uRadius: 0.45, uPower: 1.3 }) }, { defines: { SAMPLES: n } });
   const aoMats = { hi: mAO(14), lo: mAO(8) };
   const mBlur = sm(BLUR_FRAG, U({ tMap: null, uDir: new THREE.Vector2(), uFar: 400 }));
-  const mBright = sm(BRIGHT_FRAG, U({ tMap: null, uPx: new THREE.Vector2(), uThreshold: 1.1 }));
+  const mBright = sm(BRIGHT_FRAG, U({ tMap: null, uPx: new THREE.Vector2(), uThreshold: 1.8 }));
   const mDown = sm(DOWN_FRAG, U({ tMap: null, uPx: new THREE.Vector2() }));
   const mUp = sm(UP_FRAG, U({ tMap: null, tAdd: null, uPx: new THREE.Vector2() }));
   const outU = { ...depthU(), ...U({ tColor: null, tAO: null, tBloom: null, uPan: 0, d: 1, xM: 1, tanM: 1, asp: 1, uAO: 1, uBloom: 0.5, uVig: 0.22, uAOFar: 400, uAOPx: new THREE.Vector2() }) };

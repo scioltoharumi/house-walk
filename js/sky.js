@@ -53,7 +53,7 @@ void main() {
   if (d.y < 0.0) col = mix(mix(horizon, zenith, 0.0) * mix(0.55, 1.0, day), ground, smoothstep(0.0, -0.12, d.y));
 
   // 映り込み・環境光に使うときは、青みを半分にする（日なたの地面や壁からの照り返しが混ざるぶん。室内が青くならない）
-  if (uEnv > 0.5) col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 0.3);
+  if (uEnv > 0.5) col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 0.2);
   gl_FragColor = vec4(col * uGain, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

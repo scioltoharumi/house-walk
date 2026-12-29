@@ -545,7 +545,7 @@ try {
     check("俯瞰: 右ドラッグで回る", Math.abs(r.orbit.az - z.orbit.az) > 0.2, `az ${z.orbit.az.toFixed(2)}→${r.orbit.az.toFixed(2)}`);
     await click("#ovFit");
     const back = await waitFor(`(() => { const o = window.__hw.state().orbit; return Math.abs(o.tx - 1.6875) < 0.05 && Math.abs(o.tz - 4.925) < 0.05; })()`, 8000);
-    check("俯瞰: 「全体を表示」で建物の中央へ戻る", back);
+    check("俯瞰: 「全体」で建物の中央へ戻る", back);
     await click("#ovCut");
     check("俯瞰: 「壁を高く」で壁を切らない表示になる", (await state()).wallsCut === -1);
     await click("#ovCut");

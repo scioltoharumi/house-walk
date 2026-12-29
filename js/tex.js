@@ -480,7 +480,7 @@ export function sidingMetal(base = '#3c4148') {
       h[i] = z + 0.03 * low[i];
       t[i] = (1 + 0.02 * mot[i]) * (1 - 0.35 * g);
       r[i] = 0.4 + 0.05 * mot[i] + 0.2 * g;
-      m[i] = 0.6;
+      m[i] = 0.25;
     }
     S.gain = 1.5;
     return S;
