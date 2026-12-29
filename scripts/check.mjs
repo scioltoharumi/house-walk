@@ -225,7 +225,8 @@ try {
     await sleep(150);
   };
   /** localStorage を消してから読み込み直す（D〜H が互いに影響しないように） */
-  const fresh = async () => { await ev("localStorage.clear(); true"); await load(); };
+  // 北に隣家を置く初期設定では道路側に立てないので、道路から入る検査は北を「地図どおり」にして行う
+  const fresh = async (init = { gapN: 0 }) => { await ev(`localStorage.clear(); ${init ? `localStorage.setItem("hw.settings", ${js(JSON.stringify(init))});` : ""} true`); await load(); };
 
   // __hw の呼び出し。戻り値は必要な項目だけを素の値にして受け取る
   const tp = (x, z, feet, yaw = 0, pitch = 0) => ev(`(window.__hw.tp(${x}, ${z}, ${feet}, ${yaw}, ${pitch}), true)`);
@@ -260,13 +261,36 @@ try {
   const sections = [];
   const section = (title, aliases, fn) => sections.push({ title, aliases, fn });
 
+  // 日当たりと隣家の距離
+  section("日当たり", ["sun"], async () => {
+    await fresh(null);
+    const n = await ev("window.__hw.neighbours()"), by = d => n.find(b => b.name.startsWith(d)) || { bb: [0, 0, 0, 0] }, near = (a, b, e) => Math.abs(a - b) <= e;
+    const gaps = [-0.065 - by("西").bb[1], by("東").bb[0] - 3.44, -0.065 - by("北").bb[3]];
+    check("日当たり: 隣家まで 西1m・東0.6m・北1m", near(gaps[0], 1, 0.001) && near(gaps[1], 0.6, 0.001) && near(gaps[2], 1, 0.001), gaps.map(v => v.toFixed(3)).join(" / "));
+    const spot = await player();
+    check("日当たり: 「外」の立ち位置が隣家の中にならない", !n.some(b => spot.x > b.bb[0] && spot.x < b.bb[1] && spot.z > b.bb[2] && spot.z < b.bb[3]), JSON.stringify(spot));
+    // 国立天文台の東京の値（夏至 4:26〜19:00・南中高度 約78°、冬至 6:47〜16:32・約31°）と比べる
+    const su = await ev('window.__hw.sunAt("summer", 11.72)'), wi = await ev('window.__hw.sunAt("winter", 11.66)');
+    check("日当たり: 夏至の日の出入りと南中高度", near(su.rise, 4.43, 0.07) && near(su.set, 19, 0.07) && near(su.alt, 77.7, 0.5), JSON.stringify(su));
+    check("日当たり: 冬至の日の出入りと南中高度", near(wi.rise, 6.78, 0.07) && near(wi.set, 16.53, 0.07) && near(wi.alt, 30.8, 0.5), JSON.stringify(wi));
+    await tp(1.7, 8.6, 3.042); await click("#sunBtn"); await click('[data-season="winter"]'); await setValue("#sunRange", 14);
+    const st = await ev('({ h: window.__hw.state().settings.hour, s: window.__hw.state().settings.season, out: document.querySelector("#sunOut").textContent, open: !document.querySelector("#sunBox").hidden, lit: document.querySelector("#sunLit").textContent, h2: document.querySelector("#hourOut").textContent, s2: document.querySelector("#seasonSel").value })');
+    check("日当たり: 季節と時刻を選べて、設定とそろう", st.open && st.h === 14 && st.s === "winter" && st.out === "14:00" && st.h2 === "14:00" && st.s2 === "winter", JSON.stringify(st));
+    check("日当たり: 窓に日が当たる時間が出る", /南の窓：\d+:\d\d〜\d+:\d\d/.test(st.lit), st.lit);
+    await setValue("#sunRange", 8); await click("#sunPlay");
+    const moved = await waitFor("window.__hw.state().settings.hour > 8.3", 20000); await click("#sunPlay");
+    check("日当たり: 再生で時刻が進む", !!moved);
+    await setMode("memo");
+    check("日当たり: ほかの操作に移ると閉じる", await ev('document.querySelector("#sunBox").hidden')); await setMode("walk");
+  });
+
   // A. 起動
   section("起動", ["a", "boot"], async () => {
     check("起動: __hw.ready が true", await ev("window.__hw.ready === true"));
     check("起動: canvas#view がある", await ev(`(() => { const c = document.querySelector("canvas#view"); return !!c && c.getBoundingClientRect().width > 100 && c.getBoundingClientRect().height > 100; })()`),
       await ev(`(() => { const c = document.querySelector("canvas#view"); if (!c) return "無い"; const r = c.getBoundingClientRect(); return Math.round(r.width) + "×" + Math.round(r.height); })()`));
     // 外観が映る場所に立ち、canvas の中央 60% を撮って、単色でないことを確かめる
-    await tp(2.6, -5.5, 0, PI, 0.15); await render(); await sleep(150);
+    await tp(1.7, 13.8, 0, 0, 0.15); await render(); await sleep(150);
     const r = await ev(`(() => { const b = document.querySelector("canvas#view").getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()`);
     const clip = { x: Math.round(r.x + r.w * 0.2), y: Math.round(r.y + r.h * 0.2), width: Math.round(r.w * 0.6), height: Math.round(r.h * 0.6), scale: 1 };
     const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip });
@@ -285,6 +309,7 @@ try {
 
   // B. 歩行
   section("歩行", ["b", "walk"], async () => {
+    await fresh();
     /**
      * 経路を1つ歩く。start があれば tp してから、無ければ今いる場所から。
      * segs: [x, z, { feet, room, label }]。各区間で reached と（指定があれば）feet・部屋名を確かめる。
@@ -369,6 +394,7 @@ try {
 
   // C. スクリーンショット
   section("スクショ", ["c", "スクリーンショット", "shot", "screenshot"], async () => {
+    await fresh();
     await pc();
     const views = [
       ["01-外観", 2.6, -5.5, 0, PI, 0.15],

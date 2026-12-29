@@ -1,16 +1,16 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.7.2';
-import { createSky, horizonColor } from './sky.js?v=0.7.2';
-import { createFx } from './fx.js?v=0.7.2';
+import * as TEX from './tex.js?v=0.8.0';
+import { createSky, horizonColor } from './sky.js?v=0.8.0';
+import { createFx } from './fx.js?v=0.8.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.7.2';
+} from './plan.js?v=0.8.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.7.2'), optional('./detail/furniture.js?v=0.7.2'), optional('./site.js?v=0.7.2'), optional('./detail/people.js?v=0.7.2'), optional('./detail/stuff.js?v=0.7.2'), optional('./detail/kit.js?v=0.7.2')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.8.0'), optional('./detail/furniture.js?v=0.8.0'), optional('./site.js?v=0.8.0'), optional('./detail/people.js?v=0.8.0'), optional('./detail/stuff.js?v=0.8.0'), optional('./detail/kit.js?v=0.8.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -37,24 +37,31 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 1, gapN: 1, gapE: 0.6, gapS: 0, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
+for (const k of ['gapW', 'gapN', 'gapE', 'gapS']) settings[k] = clamp(+settings[k] || 0, 0, 10);
 if (SITE) {
   if (settings.sameNext) {
-    // 両隣に、この家と同じ高さの建物が建った場合（仮定）。西隣は地図の輪郭のまま高さだけ変え、東隣は空いている帯に置く
-    const top = FL[2] + CH[2] + 0.25, mid = D / 2;
-    const side = (b) => { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); return Math.min(...zs) < mid && Math.max(...zs) > mid ? (Math.max(...xs) <= 0 ? -1 : Math.min(...xs) >= W ? 1 : 0) : 0; };
-    const west = SITE.buildings.filter((b) => side(b) < 0).sort((a, b) => Math.max(...b.poly.map((p) => p[0])) - Math.max(...a.poly.map((p) => p[0])))[0];
-    if (west) { west.h = top; west.name = `西隣の建物（この家と同じ高さ ${top.toFixed(1)}m に変えた仮定。輪郭は地図データ）`; }
-    const eastX = Math.min(...SITE.buildings.filter((b) => side(b) > 0).map((b) => Math.min(...b.poly.map((p) => p[0]))), W + 9);
-    const gap = west ? -Math.max(...west.poly.map((p) => p[0])) : 1.5, x0 = W + clamp(gap, 0.8, 2), x1 = Math.min(eastX - 0.5, x0 + 7);
-    if (x1 - x0 > 2) SITE.buildings.push({ h: top, s: 3, poly: [[x0, 0.4], [x1, 0.4], [x1, D + 0.4], [x0, D + 0.4]], name: `東隣の建物（この家と同じ高さ ${top.toFixed(1)}m の箱を置いた仮定。地図では空いている）` });
+    // 隣家を、指定の距離に、この家と同じ高さで置く（仮定）。距離は外壁の面から測る。0 は地図どおり
+    const top = FL[2] + CH[2] + 0.25, h = T / 2, B = SITE.buildings;
+    const nm = (dir, gap) => `${dir}の隣家（外壁から ${gap}m・高さ ${top.toFixed(1)}m の想定）`;
+    const put = (dir, gap, x0, x1, z0, z1, s) => B.push({ h: top, s, poly: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], name: nm(dir, gap) });
+    if (settings.gapW) {
+      // 西隣は地図に建物があるので、輪郭のまま東西に動かして、いちばん近い所を指定の距離にする
+      const mx = (b) => Math.max(...b.poly.map((p) => p[0]));
+      const west = B.filter((b) => mx(b) <= 0 && b.poly.some((p) => p[1] < D / 2) && b.poly.some((p) => p[1] > D / 2)).sort((a, b) => mx(b) - mx(a))[0];
+      if (west) { const d = -h - settings.gapW - mx(west); west.poly = west.poly.map(([x, z]) => [x + d, z]); west.h = top; west.name = nm('西', settings.gapW); }
+      else put('西', settings.gapW, -h - settings.gapW - 7, -h - settings.gapW, 0.4, D + 0.4, 2);
+    }
+    if (settings.gapE) { const x0 = W + h + settings.gapE; put('東', settings.gapE, x0, Math.max(x0 + 2, 7.6), 0.4, D + 0.4, 3); }
+    if (settings.gapN) { const z1 = -h - settings.gapN; put('北', settings.gapN, -3, W + 3, Math.min(z1 - 2, -6.2), z1, 1); }
+    if (settings.gapS) { const z0 = D + h + settings.gapS; put('南', settings.gapS, -0.9, W + 3, z0, Math.max(z0 + 2, 14.8), 4); }
   }
   for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
 }
-settings.hour = clamp(+settings.hour || 12, 5, 19);
+settings.hour = clamp(+settings.hour || 12, 4, 19.5);
 settings.fov = clamp(+settings.fov || 70, 50, 100);
 settings.adultH = clamp(+settings.adultH || 160, 140, 190);
 if (!['summer', 'equinox', 'winter'].includes(settings.season)) settings.season = 'equinox';
@@ -243,7 +250,7 @@ const orbit = { az: 0.6, pol: 0.7, dist: 17, tx: W / 2, tz: D / 2, ty: 1 };   //
 let orbitGoal = null;    // ボタンで動かすときの行き先（なめらかに寄せる）
 const CUT_H = 1.2;       // 俯瞰で壁を切る高さ（床から）
 let wallsCut = -1;       // いまの壁が、どの階で切って建ててあるか（-1: 切っていない）
-const cutLevel = () => (overhead && settings.cut && viewL < 3 && mode !== 'window' ? viewL : -1);
+const cutLevel = () => (overhead && !sunOpen && settings.cut && viewL < 3 && mode !== 'window' ? viewL : -1);
 let dirty = true;        // 描き直しが要る
 const invalidate = () => { dirty = true; };
 
@@ -750,25 +757,41 @@ function poseDoor(d) {
 }
 
 /* ---------- 太陽 ---------- */
-function updateSun() {
-  const lat = 35.77 * RAD, dec = { summer: 23.44, equinox: 0, winter: -23.44 }[settings.season] * RAD, H = (settings.hour - 12) * 15 * RAD;
-  const alt = Math.max(3 * RAD, Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H)));
-  const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat));   // 南から西回り
-  const east = -Math.cos(alt) * Math.sin(az), south = Math.cos(alt) * Math.cos(az);
+let sunPlay = false, sunOpen = false;   // 日当たりの画面：一日を再生中か、開いているか
+// 時刻は時計の時刻（日本標準時）。太陽の南中は経度と季節で正午からずれるので、そのぶんを直す
+const LAT = 35.77 * RAD, LON = 139.7;   // 建設地の緯度と、東京のおよその経度
+const SEASON = { summer: { name: '夏至', dec: 23.44, eot: -1.8 }, equinox: { name: '春分・秋分', dec: 0, eot: 0 }, winter: { name: '冬至', dec: -23.44, eot: 1.8 } };
+/** 太陽の高さ alt・方位 bearing（真北から時計回り。度）・図面の座標での向き x,y,z */
+function sunAt(season, hour) {
+  const q = SEASON[season], dec = q.dec * RAD, H = (hour - 12 + ((LON - 135) * 4 + q.eot) / 60) * 15 * RAD;
+  const alt = Math.asin(Math.sin(LAT) * Math.sin(dec) + Math.cos(LAT) * Math.cos(dec) * Math.cos(H));
+  const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(LAT) - Math.tan(dec) * Math.cos(LAT));   // 南から西回り
   const th = ((SITE && SITE.northDeg) || 0) * RAD;   // 図面の北が、真北から西へ回っている角度
-  const x = Math.cos(th) * east - Math.sin(th) * south, z = Math.sin(th) * east + Math.cos(th) * south;
+  const dir = (al) => { const e = -Math.cos(al) * Math.sin(az), s = Math.cos(al) * Math.cos(az); return { x: Math.cos(th) * e - Math.sin(th) * s, y: Math.sin(al), z: Math.sin(th) * e + Math.cos(th) * s }; };
+  return { alt, bearing: (az / RAD + 540) % 360, dir };
+}
+/** 日の出と日の入り（時） */
+function sunTimes(season) {
+  let rise = 0, set = 24;
+  for (let h = 3; h < 12; h += 1 / 60) if (sunAt(season, h).alt > -0.833 * RAD) { rise = h; break; }
+  for (let h = 21; h > 12; h -= 1 / 60) if (sunAt(season, h).alt > -0.833 * RAD) { set = h; break; }
+  return { rise, set };
+}
+function updateSun() {
+  const now = sunAt(settings.season, settings.hour), up = clamp(now.alt / RAD / 2, 0, 1);   // up: 日の出前・日の入り後は 0
+  const alt = Math.max(0.6 * RAD, now.alt), { x, z } = now.dir(alt);
   sunDir.set(x, Math.sin(alt), z).normalize();
   sun.position.set(W / 2 + x * 80, 3 + Math.sin(alt) * 80, D / 2 + z * 80);
   const low = sunLow = clamp((alt / RAD - 3) / 25, 0, 1);   // 0=朝夕、1=日が高い
-  sun.intensity = LIGHT.sun * (0.2 + 0.8 * low);
+  sun.intensity = LIGHT.sun * (0.2 + 0.8 * low) * up;
   sun.color.setRGB(1, 0.80 + 0.16 * low, 0.56 + 0.36 * low);
-  hemi.intensity = LIGHT.hemi * (0.45 + 0.55 * low);
+  hemi.intensity = LIGHT.hemi * (0.45 + 0.55 * low) * (0.5 + 0.5 * up);
   sky.uniforms.uSun.value.copy(sunDir);
   horizonColor(sunDir.y, scene.fog.color);
   invalidate();
   // 環境光の作り直しは少し重いので、スライダーを動かしている間はまとめる
-  if (!scene.environment) bakeEnv(); else if (!envTimer) envTimer = setTimeout(bakeEnv, 120);
-  shadowDirty = true;
+  if (!scene.environment) bakeEnv(); else if (!envTimer) envTimer = setTimeout(bakeEnv, sunPlay ? 900 : 120);
+  shadowDirty = true; showSun();
 }
 let useFx = false, fxFailed = false, fxChecked = false, fxLevel = 0;   // fxLevel: 重いときに仕上げを省いた段階
 function applyQuality() {
@@ -865,7 +888,7 @@ function roomAt(x, y, z) {
 }
 /** いる場所に合う明るさ（露出）。室内は外より暗いので、中にいるときは上げる */
 // 朝夕は光そのものが弱いので、そのぶんも上げる（目が慣れるのと同じ）
-const expTarget = () => (overhead ? LIGHT.expOver : roomName() === '外' ? LIGHT.expOut : LIGHT.expIn) * (1 + 0.8 * (1 - sunLow));
+const expTarget = () => (overhead ? (sunOpen && viewL < 3 ? 0.6 : LIGHT.expOver) : roomName() === '外' ? LIGHT.expOut : LIGHT.expIn) * (1 + 0.8 * (1 - sunLow));
 
 const BACK = 1.7;   // 後ろから見るときの、頭からカメラまでの距離
 let backD = BACK;
@@ -955,7 +978,7 @@ function moveStick(e) {
 }
 /** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
 function placeStick() {
-  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox'].map($).find((b) => !b.hidden);
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox'].map($).find((b) => !b.hidden);
   document.body.classList.toggle('sheet-open', !!s);
   // 横持ちのスマホでは箱が右に出るので、丸は動かさない。縦持ちでは下の切り替えボタンのぶんも上げる
   const land = matchMedia('(orientation: landscape) and (max-height: 500px)').matches, phone = matchMedia('(max-width: 520px)').matches;
@@ -1369,6 +1392,7 @@ function closeSheets() {
   if (!$('#winBox').hidden) closeWin();
 }
 function setMode(m) {
+  if (m !== 'walk') openSun(false);
   mode = m;
   closeSheets();
   measureA = null; if (!measures.length) $('#measureText').textContent = '測りたい2点を順にタップしてください';
@@ -1400,8 +1424,7 @@ function showSettings() {
   $('#stuffToggle').checked = settings.stuff; $('#stuffToggle').disabled = !settings.furniture || !stuffMod;
   $('#doorToggle').checked = settings.doorsOpen;
   $('#hourRange').value = settings.hour;
-  const hh = Math.floor(settings.hour), mi = Math.round((settings.hour - hh) * 60);
-  $('#hourOut').textContent = `${hh}:${String(mi).padStart(2, '0')}`;
+  $('#hourOut').textContent = hhmm(settings.hour);
   $('#seasonSel').value = settings.season;
   $('#sidingSel').value = settings.siding;
   if (!$('#styleList').children.length) renderStyles();
@@ -1409,7 +1432,8 @@ function showSettings() {
   $('#fovRange').value = settings.fov; $('#fovOut').textContent = settings.fov + '°';
   $('#panToggle').checked = !!settings.panini;
   $('#aroundToggle').checked = settings.around;
-  $('#nextToggle').checked = !!settings.sameNext; $('#nextRow').hidden = !SITE;
+  $('#nextToggle').checked = !!settings.sameNext; $('#nextRow').hidden = $('#gapRow').hidden = !SITE;
+  for (const s of $$('#gapRow select')) { s.disabled = !settings.sameNext; s.value = String(settings[s.dataset.gap]); }
   $('#peopleToggle').checked = !!settings.people;
   $('#adultRange').value = settings.adultH; $('#adultOut').textContent = settings.adultH + ' cm';
   $('#peopleBox').hidden = !peopleMod?.buildPerson;
@@ -1429,8 +1453,108 @@ $('#furnToggle').addEventListener('change', (e) => {
   settings.furniture = e.target.checked; furnGroup.visible = settings.furniture; saveSettings(); shadowDirty = true; showStuff(); showSettings();
 });
 $('#doorToggle').addEventListener('change', (e) => { settings.doorsOpen = e.target.checked; saveSettings(); });
-$('#hourRange').addEventListener('input', (e) => { settings.hour = +e.target.value; saveSettings(); showSettings(); updateSun(); });
-$('#seasonSel').addEventListener('change', (e) => { settings.season = e.target.value; saveSettings(); updateSun(); });
+$('#hourRange').addEventListener('input', (e) => setHour(+e.target.value));
+$('#seasonSel').addEventListener('change', (e) => setSeason(e.target.value));
+
+/* ---------- 日当たりの画面 ---------- */
+const hhmm = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+function setHour(h, keep) { settings.hour = clamp(Math.round(h * 60) / 60, 4, 19.5); if (!keep) { sunPlay = false; saveSettings(); } showSettings(); updateSun(); }
+function setSeason(v) { settings.season = v; saveSettings(); showSettings(); updateSun(); }
+/** 水平に (dx,dz) へ進み、1m ごとに tan だけ上がる光の道が、近所の建物に当たるか */
+function shaded(x, y, z, dx, dz, tan) {
+  for (const b of SITE.buildings) {
+    if (b.h <= y) continue;
+    for (let i = 0, n = b.poly.length; i < n; i++) {
+      const [ax, az] = b.poly[i], [bx, bz] = b.poly[(i + 1) % n], ex = bx - ax, ez = bz - az, det = dx * ez - dz * ex;
+      if (Math.abs(det) < 1e-9) continue;
+      const t = ((ax - x) * ez - (az - z) * ex) / det, u = ((ax - x) * dz - (az - z) * dx) / det;
+      if (t > 0 && u >= 0 && u <= 1 && y + t * tan < b.h) return true;
+    }
+  }
+  return false;
+}
+/** 部屋の窓ごとに、ガラスの1割以上に直射日光が当たる時間帯。壁の厚みと近所の建物の陰を計算に入れる */
+function litTimes(room, season) {
+  const out = [], step = 5 / 60, use = SITE && settings.around;
+  walls.forEach((w, wi) => {
+    if (!w.ext || w.y0 === 0) return;
+    const sgn = w.at < 0.01 ? -1 : 1, v = w.dir === 'v';   // sgn: 外の向き
+    for (const op of effOps(wi)) {
+      if (op.kind !== 'win') continue;
+      const mid = (op.a + op.b) / 2, inn = w.at - sgn * (E + 0.15), fl = FL[w.L];
+      if (roomAt(v ? inn : mid, fl + 1, v ? mid : inn) !== room) continue;
+      const pts = [];
+      for (const [lo, hi] of op.panes) for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) pts.push([op.a + (op.b - op.a) * (i + 0.5) / 5, fl + lo + (hi - lo) * (j + 0.5) / 4, fl + lo, fl + hi]);
+      const spans = [];
+      for (let h = 4; h <= 19.5; h += step) {
+        const s = sunAt(season, h); if (s.alt <= 0) continue;
+        const d = s.dir(s.alt), n = (v ? d.x : d.z) * sgn; if (n <= 1e-3) continue;   // 裏側
+        const hl = Math.hypot(d.x, d.z), tan = d.y / hl; let lit = 0;
+        for (const [p, y, lo, hi] of pts) {
+          const q = E / n, po = p + (v ? d.z : d.x) * q, yo = y + d.y * q;   // 外壁の面での位置。窓の穴を通るか
+          if (po < op.a || po > op.b || yo < lo || yo > hi) continue;
+          const o = w.at + sgn * E;
+          if (!use || !shaded(v ? o : po, yo, v ? po : o, d.x / hl, d.z / hl, tan)) lit++;
+        }
+        if (lit < pts.length * 0.1) continue;
+        const l = spans[spans.length - 1];
+        if (l && h - l[1] < step * 1.5) l[1] = h; else spans.push([h, h]);
+      }
+      out.push({ name: op.name || '窓', spans: spans.map(([a, b]) => [a, b + step]) });
+    }
+  });
+  return out;
+}
+const DIRS = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+let sunKey = '';
+function showSun() {
+  if (!sunOpen) return;
+  const s = sunAt(settings.season, settings.hour), t = sunTimes(settings.season), deg = Math.round(s.alt / RAD);
+  $('#sunRange').value = settings.hour; $('#sunOut').textContent = hhmm(settings.hour);
+  $$('#sunSeason button').forEach((b) => { const on = b.dataset.season === settings.season; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('#sunPlay').textContent = sunPlay ? '⏸' : '▶'; $('#sunPlay').setAttribute('aria-label', sunPlay ? '止める' : '一日の動きを再生');
+  $('#sunNow').textContent = (s.alt > 0 ? `太陽は${DIRS[Math.round(s.bearing / 45) % 8]}・高さ ${deg}°` : '太陽は沈んでいる') + `（日の出 ${hhmm(t.rise)}・日の入り ${hhmm(t.set)}）`;
+  const room = roomName(), key = [room, settings.season, settings.around, JSON.stringify(edits)].join('|');
+  if (key === sunKey) return;
+  sunKey = key;
+  const box = $('#sunLit'); box.textContent = '';
+  if (room === '外') box.textContent = '部屋に入ると、その部屋の窓に日が当たる時間が出ます';
+  else {
+    const list = litTimes(room, settings.season);
+    if (!list.length) box.textContent = `${room}：外に面した窓がありません`;
+    for (const w of list) box.append(el('div', {}, `${w.name}：`, el('b', {}, w.spans.length ? w.spans.map(([a, b]) => `${hhmm(a)}〜${hhmm(b)}`).join('、') : '直射なし')));
+  }
+  placeStick();
+}
+function openSun(on) {
+  if (on === sunOpen) return;
+  if (on) { if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
+  sunOpen = on; sunKey = '';
+  $('#sunBox').hidden = !on; $('#sunBtn').classList.toggle('on', on); $('#sunBtn').setAttribute('aria-pressed', on);
+  if (overhead) applyCut();   // 開いている間は壁を切らない（切ると、本当は壁で止まる光まで入る）
+  updateSun(); placeStick(); invalidate();
+}
+$('#sunBtn').addEventListener('click', () => openSun(!sunOpen));
+$('#sunClose').addEventListener('click', () => openSun(false));
+$('#sunOpenBtn').addEventListener('click', () => openSun(true));
+$('#sunRange').addEventListener('input', (e) => setHour(+e.target.value));
+$('#sunMinus').addEventListener('click', () => setHour(settings.hour - 1 / 6));
+$('#sunPlus').addEventListener('click', () => setHour(settings.hour + 1 / 6));
+$$('#sunSeason button').forEach((b) => b.addEventListener('click', () => setSeason(b.dataset.season)));
+$('#sunPlay').addEventListener('click', () => {
+  if (sunPlay) { sunPlay = false; saveSettings(); showSun(); return; }
+  const t = sunTimes(settings.season);
+  if (settings.hour < t.rise - 0.01 || settings.hour > t.set - 0.2) setHour(t.rise);
+  sunPlay = true; showSun();
+});
+/** 再生中：1秒でおよそ1時間進める。日の入りで止まる */
+let playT = 0;
+function stepSun(dt) {
+  if (!sunPlay || (playT += dt) < 0.1) return;
+  const h = settings.hour + playT * 0.9, end = sunTimes(settings.season).set; playT = 0;
+  if (h >= end) { setHour(end); return; }
+  setHour(h, true);
+}
 /** デザインの型を選ぶボタン */
 function renderStyles() {
   const box = $('#styleList'); box.textContent = '';
@@ -1450,6 +1574,7 @@ function pickStyle(id) {
 $('#sidingSel').addEventListener('change', (e) => { settings.siding = e.target.value; saveSettings(); applyPaints(); });
 $('#qualityToggle').addEventListener('change', (e) => { settings.quality = e.target.checked ? 'high' : 'light'; saveSettings(); applyQuality(); });
 // 建物を建て直すので、保存してから読み込み直す
+for (const s of $$('#gapRow select')) s.addEventListener('change', () => { settings[s.dataset.gap] = +s.value; saveSettings(); location.reload(); });
 $('#nextToggle').addEventListener('change', (e) => { settings.sameNext = e.target.checked; saveSettings(); location.reload(); });
 $('#aroundToggle').addEventListener('change', (e) => { settings.around = e.target.checked; siteGroup.visible = settings.around; saveSettings(); shadowDirty = true; });
 
@@ -1563,7 +1688,7 @@ showThird();
 function showOverCtl() {
   $('#ovTilt').textContent = (orbitGoal ? orbitGoal.pol : orbit.pol) > 0.3 ? '真上' : '斜め';
   $('#ovCut').textContent = settings.cut ? '壁を高く' : '壁を低く';
-  $('#ovCut').disabled = viewL === 3 || mode === 'window';
+  $('#ovCut').disabled = viewL === 3 || mode === 'window' || sunOpen;
 }
 const goalNow = () => orbitGoal || { az: orbit.az, pol: orbit.pol, dist: orbit.dist, tx: orbit.tx, tz: orbit.tz };
 $('#ovL').addEventListener('click', () => { orbitGoal = { ...goalNow(), az: goalNow().az - Math.PI / 4 }; });
@@ -1760,8 +1885,19 @@ function resize() {
 addEventListener('resize', () => { resize(); placeStick(); });
 if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { resize(); placeStick(); });
 
+const castCam = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02), castRT = new THREE.WebGLRenderTarget(1, 1);
+/** 日当たりを俯瞰で見るとき：見えないように外した天井・上の階・屋根・近所の建物も、影だけは落とす */
+function castHidden() {
+  const back = [];
+  for (const grp of [staticGroup, furnGroup, wallGroup, stuffGroup]) for (const o of grp.children) if (!o.visible && o !== furnGroup) { back.push(o); o.visible = true; }
+  if (!bldgGroup.visible) { back.push(bldgGroup); bldgGroup.visible = true; }
+  castCam.position.set(0, 500, 0); castCam.rotation.set(Math.PI / 2, 0, 0); castCam.updateMatrixWorld(true);   // 何も映らない向き。影の絵だけ作らせる
+  renderer.shadowMap.needsUpdate = true;
+  renderer.setRenderTarget(castRT); renderer.render(scene, castCam); renderer.setRenderTarget(null);
+  for (const o of back) o.visible = false;
+}
 function draw() {
-  if (shadowDirty) { if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true; shadowDirty = false; }
+  if (shadowDirty) { shadowDirty = false; if (sunOpen && overhead && viewL < 3) castHidden(); else renderer.shadowMap.needsUpdate = true; }
   renderer.toneMappingExposure = exposure;
   tintMarks(useFx ? clamp(0.62 / exposure, 1, 3) : 1);
   if (useFx) {
@@ -1831,7 +1967,7 @@ function frame(now) {
     // 影の描き直しは重いので、動いている間は数フレームに1回、止まったときに必ず1回
     if (a === to || (settings.quality === 'high' && ++doorTick % 3 === 0)) shadowDirty = true;
   }
-  stepOrbit(dt);
+  stepOrbit(dt); stepSun(dt);
   const ex = expTarget();
   if (Math.abs(ex - exposure) > 0.002) { exposure += (ex - exposure) * Math.min(1, dt * 3); invalidate(); }
   syncCamera();
@@ -1853,9 +1989,10 @@ function updateHud() {
   syncLevel();
   $$('#spots button').forEach((b) => { const on = +b.dataset.spot === (outside ? 0 : L + 1); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   if (overhead) showOverCtl();
+  if (sunOpen && !sunKey.startsWith(name + '|')) showSun();
   drawMap();
   const r = canvas.getBoundingClientRect();
-  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox'].some((q) => !$(q).hidden);
+  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox'].some((q) => !$(q).hidden);
   const hit = quiet ? null : pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
   if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
@@ -1877,7 +2014,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.7.2', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.8.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -1890,6 +2027,8 @@ async function checkVersion() {
 checkVersion();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 $('#ver').textContent = `${VERSION}／図面 2026-12-23 版` + (SITE && SITE.credit ? `／${SITE.credit}` : '');
+// 「外」の立ち位置。北に隣家を置くと道路側に立てないので、空いている南側へ移す
+if (blocked(spots[0].x, spots[0].z, 0)) Object.assign(spots[0], [{ x: 1.7, z: 13.8, yaw: 0 }, { x: -0.6, z: -0.6, yaw: -Math.PI / 2 }].find((q) => !blocked(q.x, q.z, 0)) || {});
 tp(spots[0].x, spots[0].z, spots[0].feet, spots[0].yaw, 0);
 setMode('walk');
 function showIntro() {
@@ -1930,7 +2069,8 @@ window.__hw = {
     hidden: [staticGroup, wallGroup].reduce((n, g) => n + g.children.filter((o) => !o.visible).length, 0),
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
-  setMode, over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
+  setMode, sun: openSun, sunAt: (s, h) => { const q = sunAt(s, h); return { alt: q.alt / RAD, bearing: q.bearing, ...sunTimes(s) }; }, lit: litTimes, neighbours: () => (SITE ? SITE.buildings.filter((b) => /想定/.test(b.name || '')).map((b) => ({ name: b.name, bb: b.bb, h: b.h })) : []),
+  over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
   set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'third') { showThird(); syncCamera(true); } if (k === 'stuff' || k === 'furniture') { furnGroup.visible = settings.furniture; showStuff(); } if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; if (k === 'cut') applyCut(); if (k === 'people' || k === 'adultH') buildPeople(); updateSun(); },
   tapWorld(x, y, z) {
     syncCamera(true);

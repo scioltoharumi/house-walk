@@ -25,14 +25,25 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .modes { display: flex; overflow: hidden; margin-left: auto; }
   .modes button { border: 0; background: transparent; padding: 0 12px; min-width: 48px; height: 44px; white-space: nowrap; }
-  .modes button.on, .spots button.on, #overBtn.on, #backBtn.on { background: var(--accent); color: #fff; }
+  .modes button.on, .spots button.on, #overBtn.on, #backBtn.on, #sunBtn.on, #sunSeason button.on { background: var(--accent); color: #fff; }
   #menuBtn { border: 0; padding: 0 12px; height: 44px; font-weight: 600; white-space: nowrap; flex: none; }
   .spots { position: fixed; left: calc(8px + var(--sl)); top: calc(60px + var(--st)); display: flex; flex-direction: column; overflow: hidden; }
   .spots button { border: 0; background: transparent; width: 48px; height: 44px; font-weight: 600; }
   .spots button + button { border-top: 1px solid var(--line); }
-  #overBtn, #backBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
+  #overBtn, #backBtn, #sunBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
     border: 0; font-weight: 600; font-size: 13px; padding: 0; }
   #backBtn { top: calc(298px + var(--st)); }
+  #sunBtn { top: calc(350px + var(--st)); font-size: 11px; }
+  #sunSeason { display: flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; flex: 1; }
+  #sunSeason button { flex: 1; border: 0; background: #fff; min-height: 44px; padding: 0 4px; white-space: nowrap; }
+  #sunSeason button + button { border-left: 1px solid var(--line); }
+  #sunBox .row:first-child { margin-top: 0; }
+  #sunOut { min-width: 3.2em; text-align: right; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #sunNow, #sunLit { font-size: 13px; line-height: 1.6; }
+  #sunNow { color: var(--sub); margin-top: 4px; }
+  #gapRow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 4px 0 8px; }
+  #gapRow label { display: flex; align-items: center; gap: 8px; }
+  #gapRow select { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: var(--r); background: #fff; padding: 0 6px; }
   #map { position: fixed; right: calc(8px + var(--sr)); top: calc(60px + var(--st)); width: 104px; height: 245px; touch-action: none; }
   #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%;
     background: rgba(255,255,255,.9); box-shadow: 0 0 0 1px rgba(0,0,0,.5); pointer-events: none; }
@@ -125,11 +136,13 @@
     .modes button { flex: 1; min-width: 0; height: 48px; padding: 0; font-size: 15px; }
     #info, #hint, .sheet, #overCtl { bottom: calc(64px + var(--sb)); }
     #stick { bottom: calc(104px + var(--sb)); }
+    body.sheet-open #stick { left: calc(72px + var(--sl)); }
     #map { width: 88px; height: 208px; }
     #panel { top: auto; left: 0; width: 100%; height: 62dvh; padding-top: 0; border-radius: 14px 14px 0 0; box-shadow: 0 -4px 18px rgba(0,0,0,.25); }
   }
   /* スマホの横持ち：下から出る箱は右に寄せ、歩くための丸は階のボタンの右へ */
   @media (max-height: 620px) { #stick { left: calc(72px + var(--sl)); } #overCtl { left: calc(64px + var(--sl)); } }
+  @media (max-height: 420px) { #sunBtn { left: calc(64px + var(--sl)); top: calc(60px + var(--st)); } }
   @media (orientation: landscape) and (max-height: 500px) {
     .sheet { left: auto; right: calc(8px + var(--sr)); transform: none; width: 320px; bottom: calc(8px + var(--sb)); max-height: calc(100dvh - 64px); overflow-y: auto; }
     body.sheet-open #map { display: none; }
@@ -162,6 +175,7 @@
 </div>
 <button id="overBtn" class="chip" aria-label="上から見る" aria-pressed="false">上から</button>
 <button id="backBtn" class="chip" aria-label="自分の後ろから見る" aria-pressed="false">後ろ</button>
+<button id="sunBtn" class="chip" aria-label="日当たりを見る" aria-pressed="false">日当たり</button>
 <canvas id="map" class="chip"></canvas>
 
 <div id="overCtl" hidden>
@@ -191,6 +205,23 @@
 <div class="sheet" id="measureBox" hidden>
   <h3 id="measureText">測りたい2点を順にタップしてください</h3>
   <div class="btns"><button class="btn" id="measureClear">計測の線を消す</button></div>
+</div>
+
+<!-- 日当たり -->
+<div class="sheet" id="sunBox" hidden>
+  <div class="row">
+    <div id="sunSeason"><button data-season="summer">夏至</button><button data-season="equinox">春分・秋分</button><button data-season="winter">冬至</button></div>
+    <button class="step" id="sunClose" aria-label="閉じる">×</button>
+  </div>
+  <div class="row">
+    <button class="step" id="sunPlay" aria-label="一日の動きを再生">▶</button>
+    <button class="step" id="sunMinus" aria-label="10分戻す">−</button>
+    <input type="range" id="sunRange" min="4" max="19.5" step="any" aria-label="時刻">
+    <button class="step" id="sunPlus" aria-label="10分進める">＋</button>
+    <output id="sunOut"></output>
+  </div>
+  <div id="sunNow"></div>
+  <div id="sunLit"></div>
 </div>
 
 <!-- 色 -->
@@ -255,9 +286,10 @@
     <p class="note">型を選ぶと、外壁・屋根・床・壁・建具・階段・造作・家具の色がまとめて変わります。そのあと「色」で1か所ずつ塗り替えることもできます。</p>
     <div id="styleList"></div>
     <h4>日当たり</h4>
-    <div class="set"><label for="hourRange">時刻</label><input type="range" id="hourRange" min="5" max="19" step="0.25"><output id="hourOut"></output></div>
+    <div class="set"><label for="hourRange">時刻</label><input type="range" id="hourRange" min="4" max="19.5" step="any"><output id="hourOut"></output></div>
     <div class="set"><label for="seasonSel">季節</label><select id="seasonSel"><option value="summer">夏至（6月下旬）</option><option value="equinox">春分・秋分</option><option value="winter">冬至（12月下旬）</option></select></div>
     <p class="note">太陽の向きと高さを、建設地の緯度で計算しています。近所の建物の影も落ちます。</p>
+    <button class="btn" id="sunOpenBtn">日当たりの画面を開く（再生・窓ごとの時間）</button>
     <h4>見え方</h4>
     <div class="set"><label for="heightRange">身長</label><input type="range" id="heightRange" min="100" max="195" step="1"><output id="heightOut"></output></div>
     <p class="note" id="eyeNote"></p>
@@ -267,7 +299,8 @@
     <p class="note">持ち物は、大人2人と3歳の子ども1人の一般的な量の目安です。図面には無く、通れるかどうかの判定にも入りません。</p>
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
     <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
-    <div class="set" id="nextRow"><label><input type="checkbox" id="nextToggle"> 両隣を、この家と同じ高さの建物にする（仮定。外すと地図どおり）</label></div>
+    <div class="set" id="nextRow"><label><input type="checkbox" id="nextToggle"> 隣家を、下の距離に、この家と同じ高さで置く（仮定。外すと地図どおり）</label></div>
+    <div id="gapRow"><label>西 <select data-gap="gapW"><option value="0">地図どおり</option><option value="0.3">0.3 m</option><option value="0.5">0.5 m</option><option value="0.6">0.6 m</option><option value="0.8">0.8 m</option><option value="1">1 m</option><option value="1.5">1.5 m</option><option value="2">2 m</option><option value="3">3 m</option><option value="4">4 m</option></select></label><label>東 <select data-gap="gapE"><option value="0">地図どおり</option><option value="0.3">0.3 m</option><option value="0.5">0.5 m</option><option value="0.6">0.6 m</option><option value="0.8">0.8 m</option><option value="1">1 m</option><option value="1.5">1.5 m</option><option value="2">2 m</option><option value="3">3 m</option><option value="4">4 m</option></select></label><label>北 <select data-gap="gapN"><option value="0">地図どおり</option><option value="0.3">0.3 m</option><option value="0.5">0.5 m</option><option value="0.6">0.6 m</option><option value="0.8">0.8 m</option><option value="1">1 m</option><option value="1.5">1.5 m</option><option value="2">2 m</option><option value="3">3 m</option><option value="4">4 m</option></select></label><label>南 <select data-gap="gapS"><option value="0">地図どおり</option><option value="0.3">0.3 m</option><option value="0.5">0.5 m</option><option value="0.6">0.6 m</option><option value="0.8">0.8 m</option><option value="1">1 m</option><option value="1.5">1.5 m</option><option value="2">2 m</option><option value="3">3 m</option><option value="4">4 m</option></select></label></div>
     <div id="peopleBox">
       <h4>人（大きさの目安）</h4>
       <div class="set"><label><input type="checkbox" id="peopleToggle"> 大人と3歳の子どもを置く</label></div>
@@ -299,6 +332,7 @@
       <li>右上の小さい間取り図をタップすると、その場所へ移動する。左の「3F〜外」で階を移る。</li>
       <li>左の「上から」：天井を外して上から見る。指1本（PC はドラッグ）で動かす。2本指でつまんで拡大、ひねって回す（PC はホイールで拡大、右ドラッグで回す・傾ける）。左下のボタンで、回す・真上から見る・壁の高さを変える・全体を映す。床をタップすると人がそこへ移動し、「中へ」を押すとその場所に立つ。</li>
       <li>左の「後ろ」（PC は <kbd>V</kbd>）：自分の後ろ姿ごしに見る。部屋の中での人の大きさがわかる。もう一度押すと目線に戻る。</li>
+      <li>左の「日当たり」：夏至・春分秋分・冬至と時刻を選んで、日の入り方を見る。▶ で一日の動きを再生。いる部屋の窓に直射が当たる時間も出る。「上から」と一緒に使うと、床のどこに日が当たるかがわかる。</li>
       <li>ドアは近づくと開く。</li>
       <li>「メモ」：場所をタップして気づきを書く。「計測」：2点をタップして距離を測る。「色」：色を選んで面をタップ。「窓」：窓をタップして動かす、壁をタップして窓を足す。</li>
       <li>メモ・色・窓の変更は、この端末のブラウザに保存される。ほかの端末には移らない。</li>
@@ -328,6 +362,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.7.2"></script>
+<script type="module" src="js/app.js?v=0.8.0"></script>
 </body>
 </html>
