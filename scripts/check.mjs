@@ -225,8 +225,7 @@ try {
     await sleep(150);
   };
   /** localStorage を消してから読み込み直す（D〜H が互いに影響しないように） */
-  // 北に隣家を置く初期設定では道路側に立てないので、道路から入る検査は北を「地図どおり」にして行う
-  const fresh = async (init = { gapN: 0 }) => { await ev(`localStorage.clear(); ${init ? `localStorage.setItem("hw.settings", ${js(JSON.stringify(init))});` : ""} true`); await load(); };
+  const fresh = async (init = null) => { await ev(`localStorage.clear(); ${init ? `localStorage.setItem("hw.settings", ${js(JSON.stringify(init))});` : ""} true`); await load(); };
 
   // __hw の呼び出し。戻り値は必要な項目だけを素の値にして受け取る
   const tp = (x, z, feet, yaw = 0, pitch = 0) => ev(`(window.__hw.tp(${x}, ${z}, ${feet}, ${yaw}, ${pitch}), true)`);
@@ -265,8 +264,8 @@ try {
   section("日当たり", ["sun"], async () => {
     await fresh(null);
     const n = await ev("window.__hw.neighbours()"), by = d => n.find(b => b.name.startsWith(d)) || { bb: [0, 0, 0, 0] }, near = (a, b, e) => Math.abs(a - b) <= e;
-    const gaps = [-0.065 - by("西").bb[1], by("東").bb[0] - 3.44, -0.065 - by("北").bb[3]];
-    check("日当たり: 隣家まで 西1m・東0.6m・北1m", near(gaps[0], 1, 0.001) && near(gaps[1], 0.6, 0.001) && near(gaps[2], 1, 0.001), gaps.map(v => v.toFixed(3)).join(" / "));
+    const gaps = [-0.065 - by("西").bb[1], by("東").bb[0] - 3.44, by("南").bb[2] - 9.915];
+    check("日当たり: 隣家まで 西1m・東0.6m・南1m", near(gaps[0], 1, 0.001) && near(gaps[1], 0.6, 0.001) && near(gaps[2], 1, 0.001), gaps.map(v => v.toFixed(3)).join(" / "));
     const spot = await player();
     check("日当たり: 「外」の立ち位置が隣家の中にならない", !n.some(b => spot.x > b.bb[0] && spot.x < b.bb[1] && spot.z > b.bb[2] && spot.z < b.bb[3]), JSON.stringify(spot));
     // 国立天文台の東京の値（夏至 4:26〜19:00・南中高度 約78°、冬至 6:47〜16:32・約31°）と比べる
@@ -276,11 +275,14 @@ try {
     await tp(1.7, 8.6, 3.042); await click("#sunBtn"); await click('[data-season="winter"]'); await setValue("#sunRange", 14);
     const st = await ev('({ h: window.__hw.state().settings.hour, s: window.__hw.state().settings.season, out: document.querySelector("#sunOut").textContent, open: !document.querySelector("#sunBox").hidden, lit: document.querySelector("#sunLit").textContent, h2: document.querySelector("#hourOut").textContent, s2: document.querySelector("#seasonSel").value })');
     check("日当たり: 季節と時刻を選べて、設定とそろう", st.open && st.h === 14 && st.s === "winter" && st.out === "14:00" && st.h2 === "14:00" && st.s2 === "winter", JSON.stringify(st));
-    check("日当たり: 窓に日が当たる時間が出る", /南の窓：\d+:\d\d〜\d+:\d\d/.test(st.lit), st.lit);
+    check("日当たり: 窓に日が当たる時間が出る", /東の小窓：.*南の窓：直射なし/.test(st.lit), st.lit);
     await setValue("#sunRange", 8); await click("#sunPlay");
     const moved = await waitFor("window.__hw.state().settings.hour > 8.3", 20000); await click("#sunPlay");
     check("日当たり: 再生で時刻が進む", !!moved);
-    await setMode("memo");
+    await fresh({ gapW: 1, gapN: 1, gapE: 0.6, gapS: 0, hour: 9 });
+    const mv = await state();
+    check("日当たり: 前の版の「北1m」を南へ移す", mv.settings.gapN === 0 && mv.settings.gapS === 1 && mv.settings.hour === 9, JSON.stringify([mv.settings.gapN, mv.settings.gapS]));
+    await click("#sunBtn"); await setMode("memo");
     check("日当たり: ほかの操作に移ると閉じる", await ev('document.querySelector("#sunBox").hidden')); await setMode("walk");
   });
 
@@ -290,7 +292,7 @@ try {
     check("起動: canvas#view がある", await ev(`(() => { const c = document.querySelector("canvas#view"); return !!c && c.getBoundingClientRect().width > 100 && c.getBoundingClientRect().height > 100; })()`),
       await ev(`(() => { const c = document.querySelector("canvas#view"); if (!c) return "無い"; const r = c.getBoundingClientRect(); return Math.round(r.width) + "×" + Math.round(r.height); })()`));
     // 外観が映る場所に立ち、canvas の中央 60% を撮って、単色でないことを確かめる
-    await tp(1.7, 13.8, 0, 0, 0.15); await render(); await sleep(150);
+    await tp(2.6, -5.5, 0, PI, 0.15); await render(); await sleep(150);
     const r = await ev(`(() => { const b = document.querySelector("canvas#view").getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()`);
     const clip = { x: Math.round(r.x + r.w * 0.2), y: Math.round(r.y + r.h * 0.2), width: Math.round(r.w * 0.6), height: Math.round(r.h * 0.6), scale: 1 };
     const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip });
