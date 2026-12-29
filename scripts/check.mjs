@@ -265,7 +265,7 @@ try {
     await fresh(null);
     const n = await ev("window.__hw.neighbours()"), by = d => n.find(b => b.name.startsWith(d)) || { bb: [0, 0, 0, 0] }, near = (a, b, e) => Math.abs(a - b) <= e;
     const gaps = [-0.065 - by("西").bb[1], by("東").bb[0] - 3.44, by("南").bb[2] - 9.915];
-    check("日当たり: 隣家まで 西1m・東0.6m・南1m", near(gaps[0], 1, 0.001) && near(gaps[1], 0.6, 0.001) && near(gaps[2], 1, 0.001), gaps.map(v => v.toFixed(3)).join(" / "));
+    check("日当たり: 隣家まで 西0.5m・東0.3m・南1m", near(gaps[0], 0.5, 0.001) && near(gaps[1], 0.3, 0.001) && near(gaps[2], 1, 0.001), gaps.map(v => v.toFixed(3)).join(" / "));
     const spot = await player();
     check("日当たり: 「外」の立ち位置が隣家の中にならない", !n.some(b => spot.x > b.bb[0] && spot.x < b.bb[1] && spot.z > b.bb[2] && spot.z < b.bb[3]), JSON.stringify(spot));
     // 国立天文台の東京の値（夏至 4:26〜19:00・南中高度 約78°、冬至 6:47〜16:32・約31°）と比べる
@@ -279,9 +279,23 @@ try {
     await setValue("#sunRange", 8); await click("#sunPlay");
     const moved = await waitFor("window.__hw.state().settings.hour > 8.3", 20000); await click("#sunPlay");
     check("日当たり: 再生で時刻が進む", !!moved);
+    // 電気を消した明るさ
+    await fresh(null);
+    const lx = await ev(`(() => { const H = window.__hw; H.set("season", "winter"); H.set("hour", 12); H.day(); const o = { ldkN: H.luxAt(2.4, 3.84, 1), ldkS: H.luxAt(1.7, 3.84, 7), hall: H.luxAt(2, 1.26, 5), mix: H.dayU.uDayMix.value }; H.set("hour", 19); H.day(); o.night = H.luxAt(2.4, 3.84, 1); H.set("hour", 12); H.day(); o.again = H.luxAt(1.7, 3.84, 7); return o; })()`);
+    check("明るさ: 窓ぎわ > 奥 > 窓の無いホール", lx.mix === 1 && lx.ldkN > lx.ldkS * 2 && lx.ldkS > lx.hall * 2 && lx.ldkN > 200 && lx.ldkN < 6000, JSON.stringify(lx));
+    check("明るさ: 同じ時刻なら、前に見た時刻によらず同じ値", Math.abs(lx.again / lx.ldkS - 1) < 0.03, `${lx.ldkS} / ${lx.again}`);
+    check("明るさ: 日の入り後は真っ暗", lx.night < 1, String(lx.night));
+    await tp(2.4, 1, 3.042); await click("#sunBtn"); await click("#lampBtn");
+    check("明るさ: 電気をつけた表示に切り替えられる", await ev("window.__hw.dayU.uDayMix.value === 0")); await click("#lampBtn");
+    await setValue("#sunRange", 9); await click("#sunPlay"); await sleep(300);
+    const mini = await ev('({ m: document.querySelector("#sunBox").classList.contains("mini"), h: document.querySelector("#sunBox").offsetHeight, t: document.querySelector("#sunMiniText").textContent })');
+    check("日当たり: 再生中は細い帯に縮む", mini.m && mini.h < 60, JSON.stringify(mini));
+    await click("#sunMiniPlay"); await click("#sunMore");
+    check("日当たり: 「開く」で元に戻る", await ev('!document.querySelector("#sunBox").classList.contains("mini")'));
     await fresh({ gapW: 1, gapN: 1, gapE: 0.6, gapS: 0, hour: 9 });
     const mv = await state();
-    check("日当たり: 前の版の「北1m」を南へ移す", mv.settings.gapN === 0 && mv.settings.gapS === 1 && mv.settings.hour === 9, JSON.stringify([mv.settings.gapN, mv.settings.gapS]));
+    check("日当たり: 前の版の設定を直す（北は道路）", mv.settings.gapN === undefined && mv.settings.gapW === 0.5 && mv.settings.gapE === 0.3 && mv.settings.gapS === 1 && mv.settings.hour === 9, JSON.stringify([mv.settings.gapN, mv.settings.gapS]));
+    check("日当たり: 北に隣家が無い", (await ev("window.__hw.neighbours()")).every(b => !b.name.startsWith("北")));
     await click("#sunBtn"); await setMode("memo");
     check("日当たり: ほかの操作に移ると閉じる", await ev('document.querySelector("#sunBox").hidden')); await setMode("walk");
   });

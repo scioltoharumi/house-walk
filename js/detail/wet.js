@@ -6,7 +6,7 @@
 // SPEC は LIXIL の普及グレード（キッチン シエラS、浴室 リデア、洗面 クレヴィ、トイレ アメージュ、洗濯機パン PF-6464）の
 // 公開されている寸法をもとにした仮の値（単位は m）。数値だけ直せば形が変わる。
 // document / window / canvas は使わない（node で検算するため）。影の設定は呼び出し側で行う。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.8.1';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.9.0';
 
 export const SPEC = {
   // システムキッチン I型 間口2400（壁付け）
@@ -171,7 +171,7 @@ function kitchen(item) {
   box(g, X(e), X(u3), 0, S.kickH, zB, zF - S.kickBack, M.dark);
   const zBody = zF - S.doorBack;
   box(g, X(e), X(u3), S.kickH, yTop0, zB, zBody, M.white);
-  box(g, X(e) , X(u3), S.kickH, yTop0, zBody, zBody + 0.002, M.dark);   // 扉のすき間から見える暗い面
+  box(g, X(e) , X(u3), S.kickH, yTop0, zBody, zBody + 0.002, M.seam);   // 扉のすき間から見える暗い面
   box(g, -w / 2, w / 2, yTop0, H, zB, zF, M.counter, 'ワークトップ');
   box(g, -w / 2, w / 2, H, H + 0.05, zB + S.panelT, zB + S.panelT + 0.012, M.counter);
 
@@ -246,7 +246,7 @@ function kitchen(item) {
   const uw0 = uh1, uw1 = u3;
   const zW = zB + wallD - S.doorT;
   box(g, X(uw0), X(uw1), S.wallY0, S.wallY1, zB, zW, M.white, '吊戸棚');
-  box(g, X(uw0), X(uw1), S.wallY0, S.wallY1, zW, zW + 0.002, M.dark, '吊戸棚');
+  box(g, X(uw0), X(uw1), S.wallY0, S.wallY1, zW, zW + 0.002, M.seam, '吊戸棚');
   const n = Math.max(1, Math.round((uw1 - uw0) / S.wallDoorW));
   const dw = (uw1 - uw0) / n;
   for (let i = 0; i < n; i++) {

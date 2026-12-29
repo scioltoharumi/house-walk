@@ -2,7 +2,7 @@
 // build(item) が THREE.Group を返す（知らない kind は null）。
 // 座標の約束は kit.js の冒頭を参照（原点=占有範囲の中心の床、+z=正面、背面=-d/2）。
 // 寸法はすべて w（幅）, d（奥行）, h（高さ）から割り出し、占有範囲の外に出さない。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.8.1';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.9.0';
 
 // ---- 共通の小道具 ----------------------------------------------------------
 
@@ -25,7 +25,7 @@ const FD = GV + DT + HP;  // 本体の前面から占有範囲の正面までに
  * hy は取っ手の中心の高さ、hl は取っ手の長さ。
  */
 function doorRow(g, xa, xb, ya, yb, zb, n, material, hy, hl) {
-  box(g, xa, xb, ya, yb, zb, zb + GV, M.dark);            // 溝の底（分割線に見える）
+  box(g, xa, xb, ya, yb, zb, zb + GV, M.seam);            // 溝の底（分割線に見える）
   const pw = (xb - xa) / n;
   const zf = zb + GV + DT;
   for (let i = 0; i < n; i++) {
@@ -198,7 +198,7 @@ export const builders = {
     const foot = Math.min(0.03, h * 0.02);
     box(g, -w / 2, w / 2, foot, h, -d / 2, zb, body);                                      // 本体
     box(g, -w / 2 + 0.03, w / 2 - 0.03, 0, foot, -d / 2 + 0.03, zb - 0.03, M.dark);        // 足元
-    box(g, -w / 2, w / 2, foot, h, zb, zb + GV, M.dark);                                   // 分割線の底
+    box(g, -w / 2, w / 2, foot, h, zb, zb + GV, M.seam);                                   // 分割線の底
     const zf = zb + GV + DT;
     const ys = [foot, h * 0.24, h * 0.46, h];                                              // 3段の境目
     for (let i = 0; i < 3; i++) {
