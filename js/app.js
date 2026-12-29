@@ -1,16 +1,16 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.6.2';
-import { createSky, horizonColor } from './sky.js?v=0.6.2';
-import { createFx } from './fx.js?v=0.6.2';
+import * as TEX from './tex.js?v=0.7.0';
+import { createSky, horizonColor } from './sky.js?v=0.7.0';
+import { createFx } from './fx.js?v=0.7.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.6.2';
+} from './plan.js?v=0.7.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod] = await Promise.all([optional('./detail/wet.js?v=0.6.2'), optional('./detail/furniture.js?v=0.6.2'), optional('./site.js?v=0.6.2'), optional('./detail/people.js?v=0.6.2'), optional('./detail/stuff.js?v=0.6.2')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.7.0'), optional('./detail/furniture.js?v=0.7.0'), optional('./site.js?v=0.7.0'), optional('./detail/people.js?v=0.7.0'), optional('./detail/stuff.js?v=0.7.0'), optional('./detail/kit.js?v=0.7.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -37,7 +37,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', around: true, sameNext: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', around: true, sameNext: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -160,6 +160,39 @@ const MAT = {
   stair: std({ ...tx(TEX.woodgrain('#b99468')), side: THREE.DoubleSide }),
   rail: std(tx(TEX.woodgrain('#9a7550'))),
 };
+// ---- デザインの型（外壁と内装をまとめて変える）----
+// siding: [外壁の種類, 色]。wall・ceil は壁紙の色み。wood は家具の木（明・中・濃）
+const STYLES = [
+  { id: 'natural', label: 'ナチュラル', note: '白い外壁・明るいオークの床', siding: ['ceramic', '#e4e0d7'], roof: '#55595f', ent: '#5a4636', wall: '#ffffff', ceil: '#fcfcfa', floor: '#c8a379', door: '#c9ae8c', stair: '#b99468', rail: '#9a7550', trim: '#f1efea', frame: '#f4f4f1', cab: '#f2efe9', wood: ['#c9a779', '#a67c52', '#5f4330'], fabric: '#8c9299', tile: '#a09f9a' },
+  { id: 'nordic', label: '北欧ホワイト', note: '白い塗り壁・白木の床・白い建具', siding: ['stucco', '#f1efe9'], roof: '#70757b', ent: '#b78f62', wall: '#ffffff', ceil: '#ffffff', floor: '#dcc8a6', door: '#f0eee8', stair: '#dcc6a2', rail: '#cdb48c', trim: '#f6f5f1', frame: '#f6f6f3', cab: '#f7f6f2', wood: ['#dcc49c', '#c4a577', '#8a6a4a'], fabric: '#aab4b8', tile: '#c2c1bb' },
+  { id: 'mono', label: 'モダン・モノトーン', note: '黒い金属の外壁・グレーの床・黒い建具', siding: ['metal', '#33373c'], roof: '#2e3135', ent: '#25272a', wall: '#f7f7f6', ceil: '#fbfbfa', floor: '#a59c90', door: '#45464a', stair: '#6e665d', rail: '#2f3033', trim: '#e9e9e7', frame: '#2b2d30', cab: '#dcdcda', wood: ['#8f8377', '#5d544c', '#2f2c2a'], fabric: '#55595f', tile: '#6f7073' },
+  { id: 'wa', label: '和モダン', note: '生成りの塗り壁・濃い木の床と建具', siding: ['stucco', '#dcd3c1'], roof: '#3a3d40', ent: '#5b3f2b', wall: '#f6f0e3', ceil: '#f4eee2', floor: '#9c7250', door: '#8a6342', stair: '#8f6846', rail: '#6b4a32', trim: '#8a6342', frame: '#4a3a2e', cab: '#d9ccb4', wood: ['#a67c52', '#7d5a3c', '#4a3324'], fabric: '#7d8068', tile: '#8b8a84' },
+  { id: 'vintage', label: 'ヴィンテージ', note: '紺の金属の外壁・ウォルナットの床・濃い造作', siding: ['metal', '#2f3b4a'], roof: '#33373c', ent: '#6b4a32', wall: '#f3f0ea', ceil: '#f8f6f1', floor: '#7d5a3f', door: '#5f4330', stair: '#6f4f38', rail: '#2f3033', trim: '#e6e1d8', frame: '#33363a', cab: '#4d5258', wood: ['#8a6444', '#5f4330', '#3a2a20'], fabric: '#6f5a48', tile: '#77736c' },
+  { id: 'greige', label: 'グレージュ', note: 'グレージュの外壁・くすんだ木の床・落ち着いた造作', siding: ['ceramic', '#b9b1a4'], roof: '#4d4f52', ent: '#4a4038', wall: '#f1ede6', ceil: '#f8f6f2', floor: '#bda88c', door: '#d3c4ab', stair: '#b39d80', rail: '#8f7a60', trim: '#ebe6dd', frame: '#e9e6df', cab: '#cfc7ba', wood: ['#bfa888', '#9a8468', '#5f5245'], fabric: '#a39a8c', tile: '#a8a49b' },
+];
+const styleNow = { ...STYLES[0], wood: [...STYLES[0].wood], siding: [...STYLES[0].siding] };   // いま材料に入っている色
+const sidingC = { ceramic: '#e4e0d7', metal: '#4b5159', stucco: '#e9e4d8' };   // 外壁の種類ごとの、いまの色
+const SIDING_TEX = { ceramic: TEX.sidingCeramic, metal: TEX.sidingMetal, stucco: TEX.stucco || ((c) => TEX.plain(c, 16, 2, 0.6)) };
+/** 材料の質感を、色を変えて作り直す（材料そのものは同じなので、使っている面はそのまま変わる） */
+function retex(m, set) {
+  const old = [m.map, m.normalMap, m.roughnessMap, m.metalnessMap];
+  Object.assign(m, tx(set)); m.needsUpdate = true;
+  for (const t of old) if (t && ![m.map, m.normalMap, m.roughnessMap, m.metalnessMap].includes(t)) t.dispose();
+}
+/** デザインの型を当てる。変わった所だけ作り直す */
+function applyStyle(id) {
+  const st = STYLES.find((q) => q.id === id) || STYLES[0], now = styleNow, K = kitMod?.M;
+  const tex = (key, m, make) => { if (now[key] !== st[key]) { retex(m, make(st[key])); now[key] = st[key]; } };
+  const tint = (key, m) => { if (m && now[key] !== st[key]) { m.color.set(st[key]); now[key] = st[key]; } };
+  tex('floor', MAT.wood, TEX.flooring); tex('door', MAT.door, TEX.woodgrain); tex('ent', MAT.doorEnt, TEX.woodgrain);
+  tex('stair', MAT.stair, TEX.woodgrain); tex('rail', MAT.rail, TEX.woodgrain);
+  tex('tile', MAT.tile, (c) => TEX.tiles(c, 0.3)); if (TEX.roofing) tex('roof', MAT.roof, TEX.roofing);
+  tint('wall', MAT.wall); tint('ceil', MAT.ceil); tint('trim', MAT.trim); tint('frame', MAT.frame); tint('cab', MAT.cab);
+  if (K) { K.cab.color.set(st.cab); K.fabricGray.color.set(st.fabric); [K.wood, K.woodMid, K.woodDark].forEach((m, i) => m.color.set(st.wood[i])); }
+  const [kind, c] = st.siding;
+  if (sidingC[kind] !== c) { retex(SIDING[kind], SIDING_TEX[kind](c)); sidingC[kind] = c; }
+  settings.siding = kind; settings.style = st.id;
+}
 const FACADES = ['#d9d4c8', '#c7c2b8', '#e6e3dc', '#b9b1a4', '#a7adb3', '#d6c9b4', '#8f8a84'].map((c) => out(std(tx(TEX.facade(c)))));
 const EDGE = new THREE.LineBasicMaterial({ color: 0x4d5560 });
 const paintCache = new Map();
@@ -1361,6 +1394,7 @@ function showSettings() {
   $('#hourOut').textContent = `${hh}:${String(mi).padStart(2, '0')}`;
   $('#seasonSel').value = settings.season;
   $('#sidingSel').value = settings.siding;
+  if (!$('#styleList').children.length) renderStyles();
   $('#qualityToggle').checked = settings.quality === 'high';
   $('#fovRange').value = settings.fov; $('#fovOut').textContent = settings.fov + '°';
   $('#panToggle').checked = !!settings.panini;
@@ -1386,6 +1420,22 @@ $('#furnToggle').addEventListener('change', (e) => {
 $('#doorToggle').addEventListener('change', (e) => { settings.doorsOpen = e.target.checked; saveSettings(); });
 $('#hourRange').addEventListener('input', (e) => { settings.hour = +e.target.value; saveSettings(); showSettings(); updateSun(); });
 $('#seasonSel').addEventListener('change', (e) => { settings.season = e.target.value; saveSettings(); updateSun(); });
+/** デザインの型を選ぶボタン */
+function renderStyles() {
+  const box = $('#styleList'); box.textContent = '';
+  for (const st of STYLES) {
+    const b = el('button', { class: 'style' + (settings.style === st.id ? ' on' : ''), 'data-style': st.id, 'aria-pressed': settings.style === st.id, onclick: () => pickStyle(st.id) });
+    const sw = el('span', { class: 'sw' });
+    for (const c of [st.siding[1], st.wall, st.floor, st.door, st.cab]) sw.append(el('i', { style: `background:${c}` }));
+    b.append(sw, el('b', {}, st.label), el('small', {}, st.note));
+    box.append(b);
+  }
+}
+function pickStyle(id) {
+  applyStyle(id); saveSettings(); applyPaints(); renderStyles(); showSettings(); shadowDirty = true; invalidate();
+  const n = Object.keys(paints).length;
+  toast(n ? `デザインを変えました。個別に塗った ${n} か所の色は残しています` : 'デザインを変えました', 2500);
+}
 $('#sidingSel').addEventListener('change', (e) => { settings.siding = e.target.value; saveSettings(); applyPaints(); });
 $('#qualityToggle').addEventListener('change', (e) => { settings.quality = e.target.checked ? 'high' : 'light'; saveSettings(); applyQuality(); });
 // 建物を建て直すので、保存してから読み込み直す
@@ -1805,6 +1855,8 @@ buildStatic();
 buildWalls();
 buildPeople();
 applyIndoor(staticGroup); applyIndoor(wallGroup);
+// 前に選んだデザインの型に戻す（外壁の種類は、あとから個別に変えた設定を優先する）
+if (settings.style !== 'natural') { const sd = settings.siding; applyStyle(settings.style); settings.siding = sd; applyPaints(); }
 applyQuality();
 updateSun();
 renderPalette(); renderChecks(); showSettings(); renderMemoList(); redrawMarks();
@@ -1814,7 +1866,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.6.2', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.7.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -1867,7 +1919,7 @@ window.__hw = {
     hidden: [staticGroup, wallGroup].reduce((n, g) => n + g.children.filter((o) => !o.visible).length, 0),
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
-  setMode, over: setOverhead, orbit,
+  setMode, over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
   set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'third') { showThird(); syncCamera(true); } if (k === 'stuff' || k === 'furniture') { furnGroup.visible = settings.furniture; showStuff(); } if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; if (k === 'cut') applyCut(); if (k === 'people' || k === 'adultH') buildPeople(); updateSun(); },
   tapWorld(x, y, z) {
     syncCamera(true);
