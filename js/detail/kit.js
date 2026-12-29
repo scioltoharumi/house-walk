@@ -29,6 +29,7 @@ export function mat(color, o = {}) {
 /** よく使う材料 */
 export const M = {
   white: mat(0xf5f5f3, { rough: 0.55 }),          // 白い化粧板・樹脂
+  cab: mat(0xf2efe9, { rough: 0.56 }),            // 造作・収納の扉（デザインの切り替えで色が変わる）
   ceramic: mat(0xfafafa, { rough: 0.15 }),        // 陶器
   acrylic: mat(0xf7f7f5, { rough: 0.25 }),        // 浴槽など
   steel: mat(0xc9ccd0, { rough: 0.35, metal: 0.85 }),  // ステンレス

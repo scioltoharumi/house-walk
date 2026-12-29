@@ -555,6 +555,17 @@ try {
     const after = await player();
     check("俯瞰: 床をタップすると人がそこへ移る", tapped === true && Math.hypot(after.x - 1.9, after.z - 5.6) < 0.1, `(${before.x.toFixed(2)}, ${before.z.toFixed(2)}) → (${after.x.toFixed(2)}, ${after.z.toFixed(2)})`);
     await click("#overBtn");
+    // デザインの型
+    await click("#menuBtn"); await sleep(200);
+    const sy0 = await ev(`({ n: document.querySelectorAll('#styleList .style').length, on: document.querySelector('#styleList .style.on')?.dataset.style })`);
+    check("デザイン: 型のボタンが並び、最初はナチュラル", sy0.n >= 5 && sy0.on === "natural", JSON.stringify(sy0));
+    await click('#styleList [data-style="mono"]'); await sleep(600);
+    const sy1 = await ev(`(() => { const s = __hw.state().settings; return { style: s.style, siding: s.siding, on: document.querySelector('#styleList .style.on')?.dataset.style, sel: document.querySelector('#sidingSel').value }; })()`);
+    check("デザイン: 型を選ぶと外壁の種類も変わる", sy1.style === "mono" && sy1.siding === "metal" && sy1.on === "mono" && sy1.sel === "metal", JSON.stringify(sy1));
+    await click('#styleList [data-style="natural"]'); await sleep(600);
+    const sy2 = await ev(`(() => { const s = __hw.state().settings; return { style: s.style, siding: s.siding }; })()`);
+    check("デザイン: ナチュラルに戻せる", sy2.style === "natural" && sy2.siding === "ceramic", JSON.stringify(sy2));
+    await ev(`(() => { document.querySelector('#panel').hidden = true; return true; })()`);
     // 持ち物の表示
     const st1 = await ev(`(() => { const s = __hw.state(); return { on: s.stuff, n: s.stuffMeshes }; })()`);
     check("持ち物: 最初から置いてある", st1.on && st1.n > 20, JSON.stringify(st1));
