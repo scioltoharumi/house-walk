@@ -9,7 +9,7 @@ const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(positi
 
 // 奥行き → カメラから見た位置
 const DEPTH_FN = /* glsl */`
-uniform sampler2D tDepth; uniform float uNear, uFar; uniform vec2 uTan;   // uTan: 画面の端の tan（横, 縦）
+uniform highp sampler2D tDepth; uniform float uNear, uFar; uniform vec2 uTan;   // uTan: 画面の端の tan（横, 縦）
 float viewZ(vec2 uv) { float d = texture2D(tDepth, uv).x; return uNear * uFar / (d * (uFar - uNear) - uFar); }   // 負の値（奥ほど小さい）
 vec3 viewPos(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0) * uTan * -z, z); }
 `;
@@ -49,7 +49,7 @@ void main() {
 
 // 輪郭を越えないぼかし（縦横に1回ずつ）
 const BLUR_FRAG = /* glsl */`
-varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uDir; uniform float uFar;
+varying vec2 vUv; uniform highp sampler2D tMap; uniform vec2 uDir; uniform float uFar;
 float dz(vec4 t) { return (t.y * 255.0 * 256.0 + t.z * 255.0) / 65535.0 * uFar; }
 void main() {
   vec4 c = texture2D(tMap, vUv); float z = dz(c), sum = c.x * 0.2, w = 0.2;
@@ -65,7 +65,7 @@ void main() {
 
 // にじみ：明るい所だけ取り出して縮める → さらに縮める → 戻しながら足す
 const BRIGHT_FRAG = /* glsl */`
-varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uPx; uniform float uThreshold;
+varying vec2 vUv; uniform highp sampler2D tMap; uniform vec2 uPx; uniform float uThreshold;
 void main() {
   vec3 c = vec3(0.0);
   for (int i = 0; i < 4; i++) { vec2 o = vec2(i < 2 ? -1.0 : 1.0, mod(float(i), 2.0) < 0.5 ? -1.0 : 1.0); c += min(texture2D(tMap, vUv + o * uPx).rgb, vec3(24.0)); }
@@ -74,14 +74,14 @@ void main() {
   gl_FragColor = vec4(c * k / (l + 1e-4) * (k / (k + 0.6)), 1.0);
 }`;
 const DOWN_FRAG = /* glsl */`
-varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uPx;
+varying vec2 vUv; uniform highp sampler2D tMap; uniform vec2 uPx;
 void main() {
   vec3 c = texture2D(tMap, vUv).rgb * 4.0;
   c += texture2D(tMap, vUv + uPx).rgb + texture2D(tMap, vUv - uPx).rgb + texture2D(tMap, vUv + vec2(uPx.x, -uPx.y)).rgb + texture2D(tMap, vUv - vec2(uPx.x, -uPx.y)).rgb;
   gl_FragColor = vec4(c / 8.0, 1.0);
 }`;
 const UP_FRAG = /* glsl */`
-varying vec2 vUv; uniform sampler2D tMap, tAdd; uniform vec2 uPx;
+varying vec2 vUv; uniform highp sampler2D tMap, tAdd; uniform vec2 uPx;
 void main() {
   vec3 c = texture2D(tMap, vUv + vec2(uPx.x * 2.0, 0.0)).rgb + texture2D(tMap, vUv - vec2(uPx.x * 2.0, 0.0)).rgb
          + texture2D(tMap, vUv + vec2(0.0, uPx.y * 2.0)).rgb + texture2D(tMap, vUv - vec2(0.0, uPx.y * 2.0)).rgb;
@@ -91,7 +91,7 @@ void main() {
 
 // 仕上げ：映し直し → 暗がり → にじみ → 周辺を少し落とす → 画面用に圧縮
 const OUT_FRAG = /* glsl */`
-varying vec2 vUv; uniform sampler2D tColor, tAO, tBloom;
+varying vec2 vUv; uniform highp sampler2D tColor, tAO, tBloom;
 uniform float uPan, d, xM, tanM, asp, uAO, uBloom, uVig, uAOFar; uniform vec2 uAOPx;
 ${DEPTH_FN}
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }

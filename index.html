@@ -257,6 +257,7 @@
     <p class="note">持ち物は、大人2人と3歳の子ども1人の一般的な量の目安です。図面には無く、通れるかどうかの判定にも入りません。</p>
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
     <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
+    <div class="set" id="nextRow"><label><input type="checkbox" id="nextToggle"> 両隣を、この家と同じ高さの建物にする（仮定。外すと地図どおり）</label></div>
     <div id="peopleBox">
       <h4>人（大きさの目安）</h4>
       <div class="set"><label><input type="checkbox" id="peopleToggle"> 大人と3歳の子どもを置く</label></div>
@@ -317,6 +318,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.6.0"></script>
+<script type="module" src="js/app.js?v=0.6.1"></script>
 </body>
 </html>

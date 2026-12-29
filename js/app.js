@@ -1,19 +1,18 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.6.0';
-import { createSky, horizonColor } from './sky.js?v=0.6.0';
-import { createFx } from './fx.js?v=0.6.0';
+import * as TEX from './tex.js?v=0.6.1';
+import { createSky, horizonColor } from './sky.js?v=0.6.1';
+import { createFx } from './fx.js?v=0.6.1';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.6.0';
+} from './plan.js?v=0.6.1';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod] = await Promise.all([optional('./detail/wet.js?v=0.6.0'), optional('./detail/furniture.js?v=0.6.0'), optional('./site.js?v=0.6.0'), optional('./detail/people.js?v=0.6.0'), optional('./detail/stuff.js?v=0.6.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod] = await Promise.all([optional('./detail/wet.js?v=0.6.1'), optional('./detail/furniture.js?v=0.6.1'), optional('./site.js?v=0.6.1'), optional('./detail/people.js?v=0.6.1'), optional('./detail/stuff.js?v=0.6.1')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
-if (SITE) for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
 
 const E = T / 2;
 const STEP = 0.32;   // またげる段差の上限
@@ -38,10 +37,23 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', around: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', around: true, sameNext: true, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
+if (SITE) {
+  if (settings.sameNext) {
+    // 両隣に、この家と同じ高さの建物が建った場合（仮定）。西隣は地図の輪郭のまま高さだけ変え、東隣は空いている帯に置く
+    const top = FL[2] + CH[2] + 0.25, mid = D / 2;
+    const side = (b) => { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); return Math.min(...zs) < mid && Math.max(...zs) > mid ? (Math.max(...xs) <= 0 ? -1 : Math.min(...xs) >= W ? 1 : 0) : 0; };
+    const west = SITE.buildings.filter((b) => side(b) < 0).sort((a, b) => Math.max(...b.poly.map((p) => p[0])) - Math.max(...a.poly.map((p) => p[0])))[0];
+    if (west) { west.h = top; west.name = `西隣の建物（この家と同じ高さ ${top.toFixed(1)}m に変えた仮定。輪郭は地図データ）`; }
+    const eastX = Math.min(...SITE.buildings.filter((b) => side(b) > 0).map((b) => Math.min(...b.poly.map((p) => p[0]))), W + 9);
+    const gap = west ? -Math.max(...west.poly.map((p) => p[0])) : 1.5, x0 = W + clamp(gap, 0.8, 2), x1 = Math.min(eastX - 0.5, x0 + 7);
+    if (x1 - x0 > 2) SITE.buildings.push({ h: top, s: 3, poly: [[x0, 0.4], [x1, 0.4], [x1, D + 0.4], [x0, D + 0.4]], name: `東隣の建物（この家と同じ高さ ${top.toFixed(1)}m の箱を置いた仮定。地図では空いている）` });
+  }
+  for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
+}
 settings.hour = clamp(+settings.hour || 12, 5, 19);
 settings.fov = clamp(+settings.fov || 70, 50, 100);
 settings.adultH = clamp(+settings.adultH || 160, 140, 190);
@@ -1353,6 +1365,7 @@ function showSettings() {
   $('#fovRange').value = settings.fov; $('#fovOut').textContent = settings.fov + '°';
   $('#panToggle').checked = !!settings.panini;
   $('#aroundToggle').checked = settings.around;
+  $('#nextToggle').checked = !!settings.sameNext; $('#nextRow').hidden = !SITE;
   $('#peopleToggle').checked = !!settings.people;
   $('#adultRange').value = settings.adultH; $('#adultOut').textContent = settings.adultH + ' cm';
   $('#peopleBox').hidden = !peopleMod?.buildPerson;
@@ -1375,6 +1388,8 @@ $('#hourRange').addEventListener('input', (e) => { settings.hour = +e.target.val
 $('#seasonSel').addEventListener('change', (e) => { settings.season = e.target.value; saveSettings(); updateSun(); });
 $('#sidingSel').addEventListener('change', (e) => { settings.siding = e.target.value; saveSettings(); applyPaints(); });
 $('#qualityToggle').addEventListener('change', (e) => { settings.quality = e.target.checked ? 'high' : 'light'; saveSettings(); applyQuality(); });
+// 建物を建て直すので、保存してから読み込み直す
+$('#nextToggle').addEventListener('change', (e) => { settings.sameNext = e.target.checked; saveSettings(); location.reload(); });
 $('#aroundToggle').addEventListener('change', (e) => { settings.around = e.target.checked; siteGroup.visible = settings.around; saveSettings(); shadowDirty = true; });
 
 /* ---------- 小さい間取り図 ---------- */
@@ -1595,7 +1610,7 @@ const pan = { on: false, d: 1, tanM: 1, xM: 1, rt: null, ok: renderer.capabiliti
 pan.mat = new THREE.ShaderMaterial({
   uniforms: { tMap: { value: null }, d: { value: 1 }, xM: { value: 1 }, tanM: { value: 1 }, asp: { value: 1 } },
   vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader: `uniform sampler2D tMap; uniform float d, xM, tanM, asp; varying vec2 vP;
+  fragmentShader: `uniform highp sampler2D tMap; uniform float d, xM, tanM, asp; varying vec2 vP;
     void main(){
       float x = vP.x * xM, y = vP.y * xM / asp;
       float k = x / (d + 1.0), k2 = k * k;
@@ -1799,7 +1814,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.6.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.6.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
