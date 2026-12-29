@@ -1,16 +1,16 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.8.0';
-import { createSky, horizonColor } from './sky.js?v=0.8.0';
-import { createFx } from './fx.js?v=0.8.0';
+import * as TEX from './tex.js?v=0.8.1';
+import { createSky, horizonColor } from './sky.js?v=0.8.1';
+import { createFx } from './fx.js?v=0.8.1';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.8.0';
+} from './plan.js?v=0.8.1';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.8.0'), optional('./detail/furniture.js?v=0.8.0'), optional('./site.js?v=0.8.0'), optional('./detail/people.js?v=0.8.0'), optional('./detail/stuff.js?v=0.8.0'), optional('./detail/kit.js?v=0.8.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.8.1'), optional('./detail/furniture.js?v=0.8.1'), optional('./site.js?v=0.8.1'), optional('./detail/people.js?v=0.8.1'), optional('./detail/stuff.js?v=0.8.1'), optional('./detail/kit.js?v=0.8.1')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -37,10 +37,12 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 1, gapN: 1, gapE: 0.6, gapS: 0, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 1, gapN: 0, gapE: 0.6, gapS: 1, fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
+// v0.8.0 は「南 1m」を「北 1m」として置いていた。その初期値のまま保存された端末は、南へ移す（1回だけ）
+if (!settings.gapFix) { if (settings.gapN === 1 && !settings.gapS) { settings.gapN = 0; settings.gapS = 1; } settings.gapFix = 1; store.set('settings', settings); }
 for (const k of ['gapW', 'gapN', 'gapE', 'gapS']) settings[k] = clamp(+settings[k] || 0, 0, 10);
 if (SITE) {
   if (settings.sameNext) {
@@ -2014,7 +2016,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.8.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.8.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2027,7 +2029,7 @@ async function checkVersion() {
 checkVersion();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 $('#ver').textContent = `${VERSION}／図面 2026-12-23 版` + (SITE && SITE.credit ? `／${SITE.credit}` : '');
-// 「外」の立ち位置。北に隣家を置くと道路側に立てないので、空いている南側へ移す
+// 「外」の立ち位置。設定で北に隣家を置くと道路側に立てないので、空いている所へ移す
 if (blocked(spots[0].x, spots[0].z, 0)) Object.assign(spots[0], [{ x: 1.7, z: 13.8, yaw: 0 }, { x: -0.6, z: -0.6, yaw: -Math.PI / 2 }].find((q) => !blocked(q.x, q.z, 0)) || {});
 tp(spots[0].x, spots[0].z, spots[0].feet, spots[0].yaw, 0);
 setMode('walk');
