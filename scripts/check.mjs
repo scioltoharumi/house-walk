@@ -555,6 +555,18 @@ try {
     const after = await player();
     check("俯瞰: 床をタップすると人がそこへ移る", tapped === true && Math.hypot(after.x - 1.9, after.z - 5.6) < 0.1, `(${before.x.toFixed(2)}, ${before.z.toFixed(2)}) → (${after.x.toFixed(2)}, ${after.z.toFixed(2)})`);
     await click("#overBtn");
+    // 持ち物の表示
+    const st1 = await ev(`(() => { const s = __hw.state(); return { on: s.stuff, n: s.stuffMeshes }; })()`);
+    check("持ち物: 最初から置いてある", st1.on && st1.n > 20, JSON.stringify(st1));
+    await ev(`(() => { const e = document.querySelector('#stuffToggle'); e.checked = false; e.dispatchEvent(new Event('change')); return true; })()`);
+    const st2 = await ev(`({ on: __hw.state().stuff, saved: __hw.state().settings.stuff })`);
+    check("持ち物: 設定で外せる", !st2.on && st2.saved === false, JSON.stringify(st2));
+    await ev(`(() => { __hw.set('stuff', true); __hw.set('furniture', false); return true; })()`);
+    const st3 = await ev(`({ on: __hw.state().stuff, dis: document.querySelector('#stuffToggle').disabled })`);
+    check("持ち物: 家具を隠すと一緒に隠れる", !st3.on && st3.dis, JSON.stringify(st3));
+    await ev(`(() => { __hw.set('furniture', true); return true; })()`);
+    const st4 = await ev(`({ on: __hw.state().stuff })`);
+    check("持ち物: 家具を戻すと戻る", st4.on, JSON.stringify(st4));
     // 後ろから見る
     await click("#backBtn");
     await sleep(300);
