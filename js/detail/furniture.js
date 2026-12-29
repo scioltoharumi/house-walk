@@ -8,7 +8,9 @@ import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js';
 
 /** item.color があればその色の材料、無ければ既定の材料を返す */
 function tint(item, fallback, o = { rough: 0.8 }) {
-  return item.color ? mat(item.color, o) : fallback;
+  // plan.js の color には '#rrggbb' のほか、app.js の材料名（'cab' など）も入る。色として読めるものだけ使う
+  if (item.color === 'cab') return mat(0xe0dacd, o);
+  return /^#[0-9a-f]{6}$/i.test(item.color || '') ? mat(item.color, o) : fallback;
 }
 
 const GAP = 0.006;   // 扉と扉の間の溝の幅
