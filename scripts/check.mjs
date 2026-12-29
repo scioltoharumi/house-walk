@@ -452,6 +452,10 @@ try {
     check("家具: はじめは表示されている", s.furniture === true, `state().furniture=${s.furniture}`);
     await tp(1.5, 4.7, 3.042);
     const a = await walkTo(0.6, 3.3);
+    // 楕円なので、四角いテーブルなら角（X 1.67, Z 2.845）に体（半径 18cm）が当たる所にも立てる
+    await tp(1.9, 2.6, 3.042);
+    const ov = await ev(`(() => { const r = __hw.walkTo(1.75, 2.88); return r; })()`);
+    check("家具: 楕円テーブルの角は空いている", !!ov && ov.reached === true, js(ov));
     check("家具: ダイニングテーブルに阻まれる", !!a && a.reached === false,
       `開始 (1.5, 4.7, feet=3.042) → 目標 (0.6, 3.3) ／ 戻り値 ${js(a)} ／ テーブルは X 0.07〜1.67 × Z 2.845〜3.745`);
     await click("#furnToggle");

@@ -8,10 +8,12 @@ import { build, builders } from '../js/detail/furniture.js';
 const CASES = [
   ['bed', 1.52, 2.085, 0.45],
   ['bed', 1.09, 2.085, 0.45],
+  ['bed', 1.52, 2.085, 0.45, undefined, { join: 1 }],
   ['bed', 1.1, 2.06, 0.45, '#7a8f6a'],
   ['sofa', 1.2, 0.88, 0.75],
   ['sofa', 1.2, 0.88, 0.75, '#445566'],
   ['table', 1.6, 0.9, 0.72],
+  ['table', 1.6, 0.9, 0.72, undefined, { shape: 'oval' }],
   ['chair', 0.4, 0.4, 0.45],
   ['desk', 1.69, 0.48, 0.72],
   ['desk', 1.69, 0.46, 0.72],
@@ -34,7 +36,7 @@ let fail = 0, total = 0;
 const seen = new Set();
 const f3 = (v) => v.toFixed(3);
 
-for (const [kind, w, d, h, color] of CASES) {
+for (const [kind, w, d, h, color, extra] of CASES) {
   seen.add(kind);
   for (const face of FACES) {
     total++;
@@ -42,7 +44,7 @@ for (const [kind, w, d, h, color] of CASES) {
     const sx = ns ? w : d, sz = ns ? d : w;      // 向きに応じて平面の占有範囲を入れ替える
     const item = {
       kind, name: `${kind}-test`, face, color,
-      x0: CX - sx / 2, x1: CX + sx / 2, z0: CZ - sz / 2, z1: CZ + sz / 2, y0: Y0, h,
+      x0: CX - sx / 2, x1: CX + sx / 2, z0: CZ - sz / 2, z1: CZ + sz / 2, y0: Y0, h, ...extra,
     };
     const label = `${kind} ${w}x${d}x${h} face=${face}${color ? ' ' + color : ''}`;
     const errs = [];
