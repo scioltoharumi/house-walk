@@ -38,7 +38,7 @@ void main() {
     float t = (float(i) + 0.5) / float(N), a = a0 + float(i) * 2.3999632;
     vec2 uv = vUv + vec2(cos(a) * uTan.y / uTan.x, sin(a)) * rScr * sqrt(t);
     vec3 v = viewPos(uv, viewZ(uv)) - P;
-    float vv = dot(v, v), vn = dot(v, n) - 0.012 - 0.0015 * -z;
+    float vv = dot(v, v), vn = dot(v, n) - 0.02 - 0.004 * -z;   // 奥行きの誤差ぶんは数えない（平らな壁に縞が出ないように）
     float f = max(r2 - vv, 0.0) / r2;
     sum += f * f * f * max(vn, 0.0) / (vv + 1e-4) * rw;
   }
@@ -157,7 +157,8 @@ export function createFx(renderer) {
   function alloc(w, h, samples) {
     if (rt && rt.width === w && rt.height === h && rt.samples === samples) return;
     dispose();
-    const dt = new THREE.DepthTexture(w, h); dt.type = THREE.UnsignedIntType; dt.minFilter = dt.magFilter = THREE.NearestFilter;
+    const dt = new THREE.DepthTexture(w, h); dt.type = THREE.FloatType;   // 32bit の奥行き（スマホの GPU には、24bit の奥行きを粗くしか読めないものがある）
+     dt.minFilter = dt.magFilter = THREE.NearestFilter;
     rt = new THREE.WebGLRenderTarget(w, h, { samples, type: THREE.HalfFloatType, depthTexture: dt, generateMipmaps: false });
     const hw = Math.max(2, w >> 1), hh = Math.max(2, h >> 1);
     aoA = new THREE.WebGLRenderTarget(hw, hh, byte); aoB = new THREE.WebGLRenderTarget(hw, hh, byte);

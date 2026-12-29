@@ -1,16 +1,16 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.6.1';
-import { createSky, horizonColor } from './sky.js?v=0.6.1';
-import { createFx } from './fx.js?v=0.6.1';
+import * as TEX from './tex.js?v=0.6.2';
+import { createSky, horizonColor } from './sky.js?v=0.6.2';
+import { createFx } from './fx.js?v=0.6.2';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.6.1';
+} from './plan.js?v=0.6.2';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod] = await Promise.all([optional('./detail/wet.js?v=0.6.1'), optional('./detail/furniture.js?v=0.6.1'), optional('./site.js?v=0.6.1'), optional('./detail/people.js?v=0.6.1'), optional('./detail/stuff.js?v=0.6.1')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod] = await Promise.all([optional('./detail/wet.js?v=0.6.2'), optional('./detail/furniture.js?v=0.6.2'), optional('./site.js?v=0.6.2'), optional('./detail/people.js?v=0.6.2'), optional('./detail/stuff.js?v=0.6.2')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -1814,7 +1814,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.6.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.6.2', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
