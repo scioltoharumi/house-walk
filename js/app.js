@@ -1,16 +1,16 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.7.1';
-import { createSky, horizonColor } from './sky.js?v=0.7.1';
-import { createFx } from './fx.js?v=0.7.1';
+import * as TEX from './tex.js?v=0.7.2';
+import { createSky, horizonColor } from './sky.js?v=0.7.2';
+import { createFx } from './fx.js?v=0.7.2';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.7.1';
+} from './plan.js?v=0.7.2';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.7.1'), optional('./detail/furniture.js?v=0.7.1'), optional('./site.js?v=0.7.1'), optional('./detail/people.js?v=0.7.1'), optional('./detail/stuff.js?v=0.7.1'), optional('./detail/kit.js?v=0.7.1')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.7.2'), optional('./detail/furniture.js?v=0.7.2'), optional('./site.js?v=0.7.2'), optional('./detail/people.js?v=0.7.2'), optional('./detail/stuff.js?v=0.7.2'), optional('./detail/kit.js?v=0.7.2')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -535,12 +535,19 @@ function buildThing(f, i, isFurn) {
     if (main) built.traverse((o) => { if (o.isMesh && o.material === main) o.userData.paintKey = (isFurn ? 'u' : 'f') + i; });
     built.userData.lv = f.L;
     parent.add(built);
-    cur.col.push({ x0: f.x0, x1: f.x1, y0, y1: y0 + f.h, z0: f.z0, z1: f.z1, g });
+    if (f.shape === 'oval') {
+      // 楕円は細い短冊に分けて当たりを取る（四角い角の空いている所は通れる）
+      const n = 12, cx = (f.x0 + f.x1) / 2, cz = (f.z0 + f.z1) / 2, rx = (f.x1 - f.x0) / 2, rz = (f.z1 - f.z0) / 2;
+      for (let k = 0; k < n; k++) {
+        const a = -1 + 2 * k / n, b = a + 2 / n, m = a < 0 && b > 0 ? 0 : Math.min(Math.abs(a), Math.abs(b)), hz = rz * Math.sqrt(1 - m * m);
+        cur.col.push({ x0: cx + a * rx, x1: cx + b * rx, y0, y1: y0 + f.h, z0: cz - hz, z1: cz + hz, g });
+      }
+    } else cur.col.push({ x0: f.x0, x1: f.x1, y0, y1: y0 + f.h, z0: f.z0, z1: f.z1, g });
   } else {
     const mat = isFurn ? MAT.furn : (MAT[f.color] || MAT.cab);
     box(f.x0, f.x1, y0, y0 + f.h, f.z0, f.z1, mat, { ud: { name: f.name, paintKey: (isFurn ? 'u' : 'f') + i }, edges: true, parent, g });
   }
-  cur.map[f.L].push({ t: isFurn ? 'furn' : 'fix', x0: f.x0, x1: f.x1, z0: f.z0, z1: f.z1 });
+  cur.map[f.L].push({ t: isFurn ? 'furn' : 'fix', oval: f.shape === 'oval', x0: f.x0, x1: f.x1, z0: f.z0, z1: f.z1 });
 }
 
 /* ---------- 周辺（地面・道路・近所の建物）---------- */
@@ -1463,7 +1470,7 @@ function drawMap() {
     if (s.t === 'stair') { g.strokeStyle = '#a9a39a'; g.lineWidth = 1; g.strokeRect(X(s.x0), Z(s.z0), (s.x1 - s.x0) * k, (s.z1 - s.z0) * k); continue; }
     if (s.t === 'door') continue;
     g.fillStyle = s.t === 'wall' ? '#39424c' : s.t === 'win' ? '#35a0dd' : s.t === 'fix' ? '#c9c3b6' : '#a9bccb';
-    rect(s);
+    if (s.oval) { g.beginPath(); g.ellipse(X((s.x0 + s.x1) / 2), Z((s.z0 + s.z1) / 2), (s.x1 - s.x0) / 2 * k, (s.z1 - s.z0) / 2 * k, 0, 0, 7); g.fill(); } else rect(s);
   }
   g.fillStyle = '#e53935';
   for (const m of memos) if (levelAtY(m.y) === L) { g.beginPath(); g.arc(X(m.x), Z(m.z), 2.5 * dpr, 0, 7); g.fill(); }
@@ -1870,7 +1877,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.7.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.7.2', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');

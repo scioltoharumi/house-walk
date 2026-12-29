@@ -2,7 +2,7 @@
 // build(item) が THREE.Group を返す（知らない kind は null）。
 // 座標の約束は kit.js の冒頭を参照（原点=占有範囲の中心の床、+z=正面、背面=-d/2）。
 // 寸法はすべて w（幅）, d（奥行）, h（高さ）から割り出し、占有範囲の外に出さない。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.7.1';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.7.2';
 
 // ---- 共通の小道具 ----------------------------------------------------------
 
@@ -77,11 +77,13 @@ export const builders = {
       box(g, x - lt / 2, x + lt / 2, 0, legH, z, z + lt, M.woodDark);              // 脚
     }
     const mz0 = zHead + 0.01, mz1 = zFoot - 0.025;
-    box(g, -w / 2 + 0.025, w / 2 - 0.025, fh, mTop, mz0, mz1, M.linen);            // マットレス
+    // 隣のベッドとくっつく側（join）は、マットレスと布団を端まで広げてすき間を作らない
+    const L = (v) => -w / 2 + (item.join === -1 ? 0 : v), R = (v) => w / 2 - (item.join === 1 ? 0 : v);
+    box(g, L(0.025), R(0.025), fh, mTop, mz0, mz1, M.linen);            // マットレス
     // 掛け布団（足元側 2/3）。マットレスの横と足元に少しかぶせる
     const dz0 = mz1 - (mz1 - mz0) * 2 / 3;
-    box(g, -w / 2 + 0.005, w / 2 - 0.005, fh + 0.05, h, dz0, zFoot - 0.008, duvet);
-    box(g, -w / 2 + 0.005, w / 2 - 0.005, fh + 0.07, h + 0.012, dz0, dz0 + Math.min(0.18, d * 0.09), M.linen); // 折り返し
+    box(g, L(0.005), R(0.005), fh + 0.05, h, dz0, zFoot - 0.008, duvet);
+    box(g, L(0.005), R(0.005), fh + 0.07, h + 0.012, dz0, dz0 + Math.min(0.18, d * 0.09), M.linen); // 折り返し
     // 枕
     const n = w >= 1.4 ? 2 : 1;
     const slot = (w - 0.1) / n;
@@ -128,6 +130,13 @@ export const builders = {
     const { g, w, d, h } = frame(item);
     const top = tint(item, M.wood, { rough: 0.65 });
     const tt = 0.03, lt = Math.min(0.06, w * 0.08, d * 0.08), ins = 0.04;
+    if (item.shape === 'oval') {
+      const oval = (rx, rz, y0, y1, m) => mesh(g, new THREE.CylinderGeometry(1, 1, y1 - y0, 64).scale(rx, 1, rz), m, 0, (y0 + y1) / 2, 0);
+      oval(w / 2, d / 2, h - tt, h, top);                                                  // 天板
+      oval(w / 2 - 0.1, d / 2 - 0.1, h - tt - 0.06, h - tt, M.woodMid);                    // 天板の下の枠
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) cyl(g, sx * w * 0.27, (h - tt) / 2, sz * d * 0.25, lt / 2, h - tt, M.woodMid);   // 脚
+      return g;
+    }
     box(g, -w / 2, w / 2, h - tt, h, -d / 2, d / 2, top);                                  // 天板
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const x = sx * (w / 2 - ins - lt / 2), z = sz * (d / 2 - ins - lt / 2);
