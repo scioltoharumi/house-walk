@@ -25,26 +25,42 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .modes { display: flex; overflow: hidden; margin-left: auto; }
   .modes button { border: 0; background: transparent; padding: 0 12px; min-width: 48px; height: 44px; white-space: nowrap; }
-  .modes button.on, .spots button.on, #overBtn.on, #backBtn.on, #sunBtn.on, #sunSeason button.on { background: var(--accent); color: #fff; }
+  .modes button.on, .spots button.on, #overBtn.on, #backBtn.on, #sunBtn.on, #sunSeason button.on, #mornBtn.on, #mornWho button.on { background: var(--accent); color: #fff; }
   #menuBtn { border: 0; padding: 0 12px; height: 44px; font-weight: 600; white-space: nowrap; flex: none; }
   .spots { position: fixed; left: calc(8px + var(--sl)); top: calc(60px + var(--st)); display: flex; flex-direction: column; overflow: hidden; }
   .spots button { border: 0; background: transparent; width: 48px; height: 44px; font-weight: 600; }
   .spots button + button { border-top: 1px solid var(--line); }
-  #overBtn, #backBtn, #sunBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
+  #overBtn, #backBtn, #sunBtn, #mornBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
     border: 0; font-weight: 600; font-size: 13px; padding: 0; }
   #backBtn { top: calc(298px + var(--st)); }
   #sunBtn { top: calc(350px + var(--st)); font-size: 11px; }
-  #sunSeason { display: flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; flex: 1; }
-  #sunSeason button { flex: 1; border: 0; background: #fff; min-height: 44px; padding: 0 4px; white-space: nowrap; }
-  #sunSeason button + button { border-left: 1px solid var(--line); }
+  #mornBtn { top: calc(60px + var(--st)); left: calc(64px + var(--sl)); line-height: 1.15; font-size: 12px; }
+  #sunSeason, #mornWho { display: flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; flex: 1; }
+  #sunSeason button, #mornWho button { flex: 1; border: 0; background: #fff; min-height: 44px; padding: 0 4px; white-space: nowrap; }
+  #sunSeason button + button, #mornWho button + button { border-left: 1px solid var(--line); }
   #sunBox .row:first-child { margin-top: 0; }
   #sunOut { min-width: 3.2em; text-align: right; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  #sunMini { display: none; align-items: center; gap: 8px; }
-  #sunMiniText { flex: 1; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #sunMini .btn { white-space: nowrap; flex: none; min-height: 36px; padding: 0 10px; } #sunMini .step { width: 40px; height: 36px; font-size: 16px; }
-  #sunBox.mini > :not(#sunMini) { display: none; }
-  #sunBox.mini { width: auto; min-width: 250px; padding: 5px 8px; }
-  #sunBox.mini #sunMini { display: flex; }
+  #sunMini, #mornMini { display: none; align-items: center; gap: 8px; }
+  #sunMiniText, #mornMiniText { flex: 1; overflow: hidden; text-overflow: ellipsis; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #sunMini .btn, #mornMini .btn { white-space: nowrap; flex: none; min-height: 36px; padding: 0 10px; } #sunMini .step, #mornMini .step { width: 40px; height: 36px; font-size: 16px; }
+  #sunBox.mini > :not(#sunMini), #mornBox.mini > :not(#mornMini) { display: none; }
+  #sunBox.mini, #mornBox.mini { width: auto; min-width: 250px; padding: 5px 8px; }
+  #sunBox.mini #sunMini, #mornBox.mini #mornMini { display: flex; }
+  #mornBox { max-height: calc(100dvh - 190px); overflow-y: auto; font-size: 13px; line-height: 1.55; }
+  #mornBox .row:first-of-type { margin-top: 0; }
+  #mornTime { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #mornChart { position: relative; margin: 6px 0; }
+  #mornBars { display: grid; grid-template-columns: 3.4em 1fr; gap: 4px 6px; align-items: center; font-size: 12px; cursor: pointer; }
+  .bar3 { position: relative; height: 16px; background: #eef0f2; border-radius: 3px; overflow: hidden; }
+  .bar3 i { position: absolute; top: 0; bottom: 0; border-right: 1px solid #fff; }
+  .bar3 i.walk { background: #37474f; } .bar3 i.w { background: #e53935; } .bar3 i.s, .bar3 i.m { background: #cfd4d9; }
+  #mornTrack { position: absolute; left: calc(3.4em * 12 / 13 + 6px); right: 0; top: 0; bottom: 0; pointer-events: none; }
+  #mornLine { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #000; }
+  #mornSet { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 6px; margin-top: 6px; }
+  #mornSet label { font-size: 12px; color: var(--sub); } #mornSet select { width: 100%; min-height: 40px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  body:has(#mornBox:not([hidden]):not(.mini)) #overCtl, body:has(#sunBox:not([hidden]):not(.mini)) #overCtl { display: none; }
+  #mornMoreBox { margin-top: 4px; padding-top: 0; }
+  #mornBox .note { font-size: 12px; }
   #sunLux { font-size: 13px; line-height: 1.6; font-weight: 600; }
   #sunFoot { display: flex; gap: 8px; margin-top: 8px; } #sunFoot .btn { flex: 1; }
   #sunNow, #sunLit { font-size: 13px; line-height: 1.6; }
@@ -150,7 +166,7 @@
   }
   /* スマホの横持ち：下から出る箱は右に寄せ、歩くための丸は階のボタンの右へ */
   @media (max-height: 620px) { #stick { left: calc(72px + var(--sl)); } #overCtl { left: calc(64px + var(--sl)); } }
-  @media (max-height: 420px) { #sunBtn { left: calc(64px + var(--sl)); top: calc(60px + var(--st)); } }
+  @media (max-height: 420px) { #mornBtn { left: calc(120px + var(--sl)); } #sunBtn { left: calc(64px + var(--sl)); top: calc(60px + var(--st)); } }
   @media (orientation: landscape) and (max-height: 500px) {
     .sheet { left: auto; right: calc(8px + var(--sr)); transform: none; width: 320px; bottom: calc(8px + var(--sb)); max-height: calc(100dvh - 64px); overflow-y: auto; }
     body.sheet-open #map { display: none; }
@@ -184,6 +200,7 @@
 <button id="overBtn" class="chip" aria-label="上から見る" aria-pressed="false">上から</button>
 <button id="backBtn" class="chip" aria-label="自分の後ろから見る" aria-pressed="false">後ろ</button>
 <button id="sunBtn" class="chip" aria-label="日当たりを見る" aria-pressed="false">日当たり</button>
+<button id="mornBtn" class="chip" aria-label="朝の動きを見る" aria-pressed="false">朝の<br>動き</button>
 <canvas id="map" class="chip"></canvas>
 
 <div id="overCtl" hidden>
@@ -213,6 +230,20 @@
 <div class="sheet" id="measureBox" hidden>
   <h3 id="measureText">測りたい2点を順にタップしてください</h3>
   <div class="btns"><button class="btn" id="measureClear">計測の線を消す</button></div>
+</div>
+
+<!-- 朝の動き -->
+<div class="sheet" id="mornBox" hidden>
+  <div id="mornMini"><button class="step" id="mornMiniPlay">▶</button><span id="mornMiniText"></span><button class="btn" id="mornMore">開く</button></div>
+  <div class="row"><button class="step" id="mornPlay">▶</button><output id="mornTime"></output><input type="range" id="mornRange" min="0" step="1" aria-label="時刻"><button class="step" id="mornClose" aria-label="閉じる">×</button></div>
+  <div id="mornChart"><div id="mornBars"></div><div id="mornTrack"><div id="mornLine"></div></div></div>
+  <div class="note">黒＝移動、赤＝空くのを待つ。帯を押すとその時刻へ</div>
+  <div class="row"><div id="mornWho"><button data-who="a">大人1</button><button data-who="b">大人2</button><button data-who="c">子ども</button></div><button class="btn" id="mornMin">小さく</button></div>
+  <div id="mornNow"></div>
+  <details id="mornMoreBox"><summary>結果と設定</summary>
+  <div id="mornSum"></div>
+  <div id="mornSet"><label>起床<select id="mornWake"><option value="5.5">5:30</option><option value="5.75">5:45</option><option value="6">6:00</option><option value="6.25">6:15</option><option value="6.5">6:30</option><option value="6.75">6:45</option><option value="7">7:00</option><option value="7.25">7:15</option><option value="7.5">7:30</option></select></label><label>季節<select id="mornSeason"><option value="summer">夏至</option><option value="equinox">春分・秋分</option><option value="winter">冬至</option></select></label><label>着替え<select id="mornDress"><option value="1">1階 WICL</option><option value="3">3階 寝室</option></select></label></div>
+  </details>
 </div>
 
 <!-- 日当たり -->
@@ -344,6 +375,7 @@
       <li>左の「上から」：天井を外して上から見る。指1本（PC はドラッグ）で動かす。2本指でつまんで拡大、ひねって回す（PC はホイールで拡大、右ドラッグで回す・傾ける）。左下のボタンで、回す・真上から見る・壁の高さを変える・全体を映す。床をタップすると人がそこへ移動し、「中へ」を押すとその場所に立つ。</li>
       <li>左の「後ろ」（PC は <kbd>V</kbd>）：自分の後ろ姿ごしに見る。部屋の中での人の大きさがわかる。もう一度押すと目線に戻る。</li>
       <li>左の「日当たり」：夏至・春分秋分・冬至と時刻を選んで、日の入り方を見る。▶ で一日の動きを再生（再生中は細い帯に縮む。「開く」で戻る）。室内は電気を消した明るさで描き、いる場所のルクスの目安も出る。いる部屋の窓に直射が当たる時間も出る。「上から」と一緒に使うと、床のどこに日が当たるかがわかる。</li>
+      <li>「朝の動き」：大人2人と3歳の子どもが、起きてから出かけるまでを再生する。名前を押すとその人を追う。「中へ」「後ろ」で、その人の目線や後ろ姿に切り替わる。</li>
       <li>ドアは近づくと開く。</li>
       <li>「メモ」：場所をタップして気づきを書く。「計測」：2点をタップして距離を測る。「色」：色を選んで面をタップ。「窓」：窓をタップして動かす、壁をタップして窓を足す。</li>
       <li>メモ・色・窓の変更は、この端末のブラウザに保存される。ほかの端末には移らない。</li>
@@ -373,6 +405,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.9.0"></script>
+<script type="module" src="js/app.js?v=0.10.0"></script>
 </body>
 </html>
