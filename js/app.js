@@ -1,18 +1,18 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.11.0';
-import { createSky, horizonColor } from './sky.js?v=0.11.0';
-import { createFx } from './fx.js?v=0.11.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.11.0';
-import { createDay, dayU, installDay } from './day.js?v=0.11.0';
+import * as TEX from './tex.js?v=0.12.0';
+import { createSky, horizonColor } from './sky.js?v=0.12.0';
+import { createFx } from './fx.js?v=0.12.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.12.0';
+import { createDay, dayU, installDay } from './day.js?v=0.12.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
-  walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.11.0';
+  walls, slabs, VAULT, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
+} from './plan.js?v=0.12.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.11.0'), optional('./detail/furniture.js?v=0.11.0'), optional('./site.js?v=0.11.0'), optional('./detail/people.js?v=0.11.0'), optional('./detail/stuff.js?v=0.11.0'), optional('./detail/kit.js?v=0.11.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.12.0'), optional('./detail/furniture.js?v=0.12.0'), optional('./site.js?v=0.12.0'), optional('./detail/people.js?v=0.12.0'), optional('./detail/stuff.js?v=0.12.0'), optional('./detail/kit.js?v=0.12.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -39,7 +39,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -72,6 +72,8 @@ if (SITE) {
   }
   for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
 }
+if (!['s', 'n', 'e', 'w'].includes(settings.roofHigh)) settings.roofHigh = 's';
+const roofY = roofUnder(settings.roofHigh);   // 屋根の裏の高さ
 settings.hour = clamp(+settings.hour || 12, 4, 19.5);
 settings.up1 = clamp(+settings.up1 || 7, 5, 9); if (!['a', 'b'].includes(settings.kidBy)) settings.kidBy = 'a';
 settings.fov = clamp(+settings.fov || 70, 50, 100);
@@ -282,18 +284,34 @@ function box(x0, x1, y0, y1, z0, z1, mat, o = {}) {
   return m;
 }
 
+/** 直方体の上（と下）の面を、屋根の勾配に合わせて傾ける。lift: 屋根の裏からの高さ */
+function slant(m, top, bottom) {
+  const p = m.geometry.attributes.position, o = m.position;
+  for (let i = 0; i < p.count; i++) { const d = p.getY(i) > 0 ? top : bottom; if (d != null) p.setY(i, roofY(p.getX(i) + o.x, p.getZ(i) + o.z) + d - o.y); }
+  m.geometry.computeVertexNormals(); m.geometry.boundingBox = m.geometry.boundingSphere = null;
+  if (m.geometry.attributes.uv) worldUV(m.geometry, o.x, o.y, o.z);
+  return m;
+}
+function buildRoof(s, i) {
+  curLv = 3;
+  const R1 = MAT.roof, over = 0.05;   // 軒の出（仮）
+  const m = slant(box(s.x0 - over, s.x1 + over, s.y0, s.y1, s.z0 - over, s.z1 + over, [R1, R1, R1, MAT.ceil, R1, R1], { ud: { name: s.name, paintKey: 's' + i, faces: true, sidingFaces: [] }, collide: false }), s.y1 - s.y0, 0);
+  // 屋根の筋（はぜ）は、水の流れる向きに沿わせる
+  if ('sn'.includes(settings.roofHigh)) { const uv = m.geometry.attributes.uv; for (let k = 8; k < 12; k++) uv.setXY(k, uv.getY(k), uv.getX(k)); }
+}
 function buildSlab(s, i) {
+  if (s.top === 'roof') { buildRoof(s, i); return; }
   if (s.top === 'ground') {
     // 地面は当たり判定だけ広く取り、見た目は周辺の作りに任せる
     cur.col.push({ x0: -200, x1: 200, y0: s.y0, y1: s.y1, z0: -200, z1: 200, g: 'fix' });
     return;
   }
   // 床は「その面を床にする階」に属する（上の階の床＝下の階の天井は、下の階を見るときに隠す）
-  curLv = s.top === 'roof' ? 3 : s.y1 > FL[2] - 0.01 ? 2 : s.y1 > FL[1] - 0.01 ? 1 : 0;
+  curLv = s.top === 'attic' ? 3 : s.y1 > FL[2] - 0.01 ? 2 : s.y1 > FL[1] - 0.01 ? 1 : 0;
   const top = MAT[s.top] || MAT.wood;
   const side = s.top === 'tile' ? MAT.tile : siding();
   const k = 0.001;   // 側面を 1mm 引っ込め、壁の面と同じ平面に重ならないようにする
-  const m = box(s.x0 + k, s.x1 - k, s.y0, s.y1, s.z0 + k, s.z1 - k, [side, side, top, MAT.ceil, side, side], { ud: { name: s.name, paintKey: 's' + i, faces: true, sidingFaces: s.top === 'tile' ? [] : [0, 1, 4, 5] }, collide: false });
+  const m = box(s.x0 + k, s.x1 - k, s.y0, s.y1, s.z0 + k, s.z1 - k, [side, side, top, MAT.ceil, side, side], { ud: { name: s.name, paintKey: s.key || 's' + i, faces: true, sidingFaces: s.top === 'tile' ? [] : [0, 1, 4, 5] }, collide: false });
   cur.col.push({ x0: s.x0, x1: s.x1, y0: s.y0, y1: s.y1, z0: s.z0, z1: s.z1, g: 'fix' });
   return m;
 }
@@ -334,6 +352,9 @@ function wallFaces(w) {
   return innerPos ? { inner: [pos], outer: [neg] } : { inner: [neg], outer: [pos] };
 }
 
+/** 勾配天井の部屋を囲む壁か（s: 壁に沿った位置） */
+const byVault = (w, s) => (w.dir === 'v' ? w.at >= VAULT.x0 - 0.01 && w.at <= VAULT.x1 + 0.01 && s > VAULT.z0 - E && s < VAULT.z1 + E
+  : (w.at === VAULT.z0 || w.at === VAULT.z1) && s < VAULT.x1 + E);
 function buildWall(w, wi) {
   const L = w.L, fl = FL[L];
   curLv = L;
@@ -356,9 +377,11 @@ function buildWall(w, wi) {
     if (s1 - s0 < 0.002 || y1 - y0 < 0.002) return;
     const sec = secOf((s0 + s1) / 2);
     const mats = [0, 1, 2, 3, 4, 5].map((i) => (i === 2 && y1 > vTop ? MAT.cap : faces.inner.includes(i) ? MAT.wall : (w.ext ? siding() : MAT.wall)));
-    P(s0, s1, y0, y1, mats, {
+    const part = P(s0, s1, y0, y1, mats, {
       half: E, ud: { name: w.name, wallIdx: wi, isWall: true, wallL: L, paintKey: `w${wi}s${sec}`, faces: true, sidingFaces: w.ext ? [0, 1, 2, 3, 4, 5].filter((i) => !faces.inner.includes(i)) : [] },
     });
+    // 3階の外壁と、勾配天井の部屋を囲む壁は、屋根の裏まで立ち上げる
+    if (part && y1 === top && y1 <= vTop && L === 2 && (w.ext || byVault(w, (s0 + s1) / 2))) slant(part, 0, null);
     // 巾木（床から立つ部分の、室内側だけ）
     const b0 = Math.max(s0, w.baseFrom ?? -Infinity);   // baseFrom: 土間に面する部分には巾木を付けない
     if (y0 <= fl + 0.002 && y1 > fl + 0.1 && w.y0 !== 0 && s1 - b0 > 0.01) {
@@ -737,11 +760,11 @@ function buildStatic() {
   cur = ST; curParent = staticGroup;
   slabs.forEach(buildSlab);
   // 天井と壁の境目から日ざしが漏れないように、床・屋根の中に影だけを落とす板を入れる
-  const cast = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.FrontSide });
   for (const s of slabs) if (s.y0 > 1) {
-    const h = s.y1 - s.y0 - 0.06, m = new THREE.Mesh(new THREE.BoxGeometry(s.x1 - s.x0 - 0.02, h, s.z1 - s.z0 - 0.02), cast);
+    const h = s.y1 - s.y0 - 0.06, m = new THREE.Mesh(new THREE.BoxGeometry(s.x1 - s.x0 - 0.02, h, s.z1 - s.z0 - 0.02), CAST);
     m.position.set((s.x0 + s.x1) / 2, s.y0 + h / 2, (s.z0 + s.z1) / 2); m.castShadow = true;
-    m.userData.lv = s.top === 'roof' ? 3 : s.y1 > FL[2] - 0.01 ? 2 : 1; staticGroup.add(m);
+    if (s.top === 'roof') slant(m, h, 0);
+    m.userData.lv = s.top === 'roof' || s.top === 'attic' ? 3 : s.y1 > FL[2] - 0.01 ? 2 : 1; staticGroup.add(m);
   }
   stairs.forEach(buildStair);
   fixtures.forEach((f, i) => buildThing(f, i, false));
@@ -750,6 +773,22 @@ function buildStatic() {
   furnGroup.visible = settings.furniture;
   showStuff();
   siteGroup.visible = settings.around;
+}
+const CAST = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.FrontSide });   // 影だけを落とす
+/** 壁の交点の中に、影だけの芯を入れる（日ざしが壁の厚みの中を通り抜けて、部屋の角に細い筋で出るのを防ぐ） */
+function cornerCores() {
+  for (let L = 0; L < 3; L++) {
+    const at = [], hgt = L < 2 ? FL[L + 1] - FL[L] : CH[L];
+    for (const v of walls) if (v.L === L && v.dir === 'v' && v.y0 !== 0) for (const h of walls) {
+      if (h.L !== L || h.dir !== 'h' || h.y0 === 0 || v.at < h.a - 0.01 || v.at > h.b + 0.01 || h.at < v.a - 0.01 || h.at > v.b + 0.01) continue;
+      const in2 = (p, a, b) => [Math.max(p - E - 0.06, a - E), Math.min(p + E + 0.06, b + E)];
+      const [z0, z1] = in2(h.at, v.a, v.b), [x0, x1] = in2(v.at, h.a, h.b), t = E - 0.004;
+      at.push([v.at - t, v.at + t, z0, z1], [x0, x1, h.at - t, h.at + t]);
+    }
+    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), CAST, at.length), M4 = new THREE.Matrix4();
+    at.forEach(([x0, x1, z0, z1], i) => m.setMatrixAt(i, M4.makeScale(x1 - x0, hgt, z1 - z0).setPosition((x0 + x1) / 2, FL[L] + hgt / 2, (z0 + z1) / 2)));
+    m.castShadow = true; m.userData.lv = L; wallGroup.add(m);
+  }
 }
 function buildWalls() {
   resetDay();
@@ -760,6 +799,7 @@ function buildWalls() {
   cur = WL; curParent = wallGroup;
   wallsCut = cutLevel();
   walls.forEach(buildWall);
+  if (wallsCut < 0) cornerCores();
   merge(); applyPaints(); applyIndoor(wallGroup);
   for (const d of doors) { d.amt = doorAmt[d.id] || 0; poseDoor(d); }
   applyCut();
@@ -801,7 +841,11 @@ let day = null, dayKey = '', dayTimer = 0;
 const lampOn = () => (morn ? morn.lamp : settings.lamp);   // 朝の動きを見ているときは、暗い所で自動でつける
 const dayOn = () => !lampOn() && !!day?.ready;
 function dayGeo() {
-  return { W, D, E, top: FL[2] + CH[2], slabs: slabs.filter((s) => s.top !== 'ground'), walls: walls.map((w, wi) => {
+  // 3階の天井から上は、勾配天井の部屋の中だけを空けて、残りを詰まった物として扱う
+  const c3 = FL[2] + CH[2], V = VAULT, top = Math.max(...[V.x0, V.x1].flatMap((x) => [V.z0, V.z1].map((z) => roofY(x, z)))) + 0.13;
+  const lid = (x0, x1, z0, z1, y0 = c3) => ({ x0, x1, z0, z1, y0, y1: top + 1 }), attic = [lid(-E, W + E, -E, V.z0 + E), lid(-E, W + E, V.z1 - E, D + E), lid(V.x1 - E, W + E, V.z0, V.z1), lid(-E, E, V.z0, V.z1)];
+  for (let x = 0.125; x < V.x1 - E; x += 0.125) for (let z = 4.75; z < V.z1 - E; z += 0.125) attic.push(lid(x - 0.06, x + 0.06, z - 0.06, z + 0.06, roofY(x, z)));
+  return { W, D, E, top, out: roofY(W / 2, D / 2) + 0.25, slabs: slabs.filter((s) => !['ground', 'roof', 'attic'].includes(s.top)).concat(attic), walls: walls.map((w, wi) => {
     const fl = FL[w.L];
     const holes = effOps(wi).flatMap((op) => (op.kind === 'win' ? op.panes.map(([lo, hi]) => ({ a: op.a, b: op.b, y0: fl + lo, y1: fl + hi, glass: true }))
       : settings.doorsOpen && !(op.name || '').includes('玄関') ? [{ a: op.a, b: op.b, y0: fl + (op.sill || 0), y1: fl + (op.head || DOOR_H), glass: false }] : []));
@@ -1641,6 +1685,8 @@ $('#sidingSel').addEventListener('change', (e) => { settings.siding = e.target.v
 $('#qualityToggle').addEventListener('change', (e) => { settings.quality = e.target.checked ? 'high' : 'light'; saveSettings(); applyQuality(); });
 // 建物を建て直すので、保存してから読み込み直す
 for (const s of $$('#gapRow select')) s.addEventListener('change', () => { settings[s.dataset.gap] = +s.value; saveSettings(); location.reload(); });
+$('#roofHigh').value = settings.roofHigh;
+$('#roofHigh').addEventListener('change', (e) => { settings.roofHigh = e.target.value; saveSettings(); location.reload(); });
 $('#nextToggle').addEventListener('change', (e) => { settings.sameNext = e.target.checked; saveSettings(); location.reload(); });
 $('#aroundToggle').addEventListener('change', (e) => { settings.around = e.target.checked; resetDay(); siteGroup.visible = settings.around; saveSettings(); shadowDirty = true; });
 
@@ -2224,7 +2270,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.11.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.12.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2280,6 +2326,7 @@ window.__hw = {
     hidden: [staticGroup, wallGroup].reduce((n, g) => n + g.children.filter((o) => !o.visible).length, 0),
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
+  ceil: (x, z, f) => { const r = new THREE.Raycaster(new THREE.Vector3(x, f + 2.1, z), new THREE.Vector3(0, 1, 0)); const h = r.intersectObjects(pickables, false)[0]; return h ? h.distance + 2.1 : null; },
   setMode, hits: (x, z, f) => blocked(x, z, f), sun: openSun, morn: openMorn, mornAt: (t) => { mornSeek(t); return morn.pos; }, mornRes: () => morn && { ...morn.res, all: Object.fromEntries(Object.entries(morn.all).map(([k, r]) => [k, { end: r.end, cross: r.cross, people: r.people.map(({ segs, ...p }) => p) }])), t: morn.t, play: morn.play, follow: morn.follow, lamp: morn.lamp },
   sunAt: (s, h) => { const q = sunAt(s, h); return { alt: q.alt / RAD, bearing: q.bearing, ...sunTimes(s) }; }, lit: litTimes, neighbours: () => (SITE ? SITE.buildings.filter((b) => /想定/.test(b.name || '')).map((b) => ({ name: b.name, bb: b.bb, h: b.h })) : []),
   over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
