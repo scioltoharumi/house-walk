@@ -2,7 +2,7 @@
 // build(item) が THREE.Group を返す（知らない kind は null）。
 // 座標の約束は kit.js の冒頭を参照（原点=占有範囲の中心の床、+z=正面、背面=-d/2）。
 // 寸法はすべて w（幅）, d（奥行）, h（高さ）から割り出し、占有範囲の外に出さない。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.12.0';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.13.0';
 
 // ---- 共通の小道具 ----------------------------------------------------------
 
@@ -92,6 +92,29 @@ export const builders = {
       const cx = -(w - 0.1) / 2 + slot * (i + 0.5);
       box(g, cx - pw / 2, cx + pw / 2, mTop, mTop + 0.09, mz0 + 0.05, mz0 + 0.05 + pd, M.white);
     }
+    return g;
+  },
+
+  /** ロフトベッド。h は床板の上面の高さ。正面(+d/2)の端がはしご、背面側が枕。向かって左が部屋側 */
+  loft(item) {
+    const { g, w, d, h } = frame(item);
+    const wood = tint(item, M.wood), hw = w / 2, z0 = -d / 2, z1 = d / 2 - 0.1, p = 0.07, m = h + 0.15, top = m + 0.25;
+    // 柱。部屋側は手すりの高さまで、壁側も同じ高さ
+    for (const x of [-hw, hw - p]) for (const z of [z0, z1 - p]) box(g, x, x + p, 0, top, z, z + p, wood);
+    for (const x of [-hw + 0.01, hw - 0.04]) box(g, x, x + 0.03, h - 0.12, h, z0 + p, z1 - p, wood);   // 長い枠
+    for (const z of [z0 + 0.01, z1 - 0.04]) box(g, -hw + p, hw - p, h - 0.12, h, z, z + 0.03, wood);   // 短い枠
+    box(g, -hw + 0.04, hw - 0.04, h - 0.025, h, z0 + 0.04, z1 - 0.04, M.woodMid);                      // 床板
+    box(g, -hw + 0.05, hw - 0.05, h, m - 0.02, z0 + 0.05, z1 - 0.05, M.linen);                         // マットレス
+    box(g, -hw + 0.045, hw - 0.045, h + 0.05, m, z0 + 0.7, z1 - 0.045, duvetBlue);                     // 掛け布団
+    box(g, -0.3, 0.3, m - 0.02, m + 0.07, z0 + 0.1, z0 + 0.45, M.white);                               // 枕
+    const lx0 = -hw + p + 0.02, lx1 = lx0 + 0.4;                                                       // はしごの幅
+    for (const y of [m + 0.08, top - 0.04]) {                                                          // 手すり
+      for (const x of [-hw + 0.02, hw - 0.045]) box(g, x, x + 0.025, y, y + 0.04, z0 + p, z1 - p, wood);
+      box(g, lx1, hw - p, y, y + 0.04, z1 - 0.045, z1 - 0.02, wood);
+    }
+    for (const x of [lx0, lx1 - 0.03]) box(g, x, x + 0.03, 0, top, z1, z1 + 0.06, wood);               // はしご
+    const n = Math.max(2, Math.round(h / 0.27));
+    for (let i = 1; i < n; i++) box(g, lx0, lx1, h * i / n - 0.012, h * i / n + 0.012, z1 + 0.005, z1 + 0.075, wood);
     return g;
   },
 

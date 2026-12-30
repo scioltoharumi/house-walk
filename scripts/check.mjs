@@ -307,6 +307,14 @@ try {
     check("書斎: 東側の入り口から入れる", !!e1 && e1.reached === true && (await room()).startsWith("DEN"), JSON.stringify(e1));
     const cl = await ev("[[0.8, 4.9], [0.8, 7.8], [0.8, 1.5], [2, 6]].map(([x, z]) => window.__hw.ceil(x, z, 5.853))");
     check("納戸: 屋根なりの勾配天井、ほかは平らで 2.35m", cl[0] > 2.6 && cl[1] - cl[0] > 0.25 && Math.abs(cl[2] - 2.35) < 0.01 && Math.abs(cl[3] - 2.35) < 0.01, JSON.stringify(cl));
+    const setH = (h) => ev(`(() => { const r = document.querySelector("#loftRange"); r.value = ${h}; r.dispatchEvent(new Event("input")); return window.__hw.loft(); })()`);
+    await tp(1.2, 5.1, 5.853); await waitFor('!document.querySelector("#loftBtn").hidden', 8000); await click("#loftBtn");
+    const l1 = await setH(1.2), h1b = await ev("window.__hw.hits(0.6, 6.9, 5.853)"), l2 = await setH(2.0), h2b = await ev("window.__hw.hits(0.6, 6.9, 5.853)");
+    check("ロフトベッド: 高さを変えると、上下の空きとくぐれるかが変わる", l1.h === 1.2 && h1b === true && l2.h === 2 && h2b === false && Math.abs(l1.lo - l2.lo - 0.8) < 0.01 && Math.abs(l2.under - 1.88) < 0.01, JSON.stringify([l1, h1b, l2, h2b]));
+    await click("#loftUp"); const u = await ev("[window.__hw.state().feet ?? null, window.__hw.loft().up, window.__hw.hits(0.6, 7.4, 5.853 + 2.15), window.__hw.hits(0.6, 8.0, 5.853 + 2.15)]");
+    await click("#loftUp"); const u2 = await ev("window.__hw.loft().up");
+    check("ロフトベッド: 上に乗れて、壁は抜けず、下りられる", u[1] === true && u[2] === false && u[3] === true && u2 === false, JSON.stringify([u, u2]));
+    await click("#loftClose");
     await tp(1.2, 2.45, 5.853); const e2 = await walkTo(1.2, 3.4);
     check("書斎: 北側の入り口はふさがっている", !!e2 && e2.reached === false, JSON.stringify(e2));
     await ev('window.__hw.set("season", "winter"); true'); await click("#mornBtn");

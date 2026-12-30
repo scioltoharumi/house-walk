@@ -1,18 +1,18 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.12.0';
-import { createSky, horizonColor } from './sky.js?v=0.12.0';
-import { createFx } from './fx.js?v=0.12.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.12.0';
-import { createDay, dayU, installDay } from './day.js?v=0.12.0';
+import * as TEX from './tex.js?v=0.13.0';
+import { createSky, horizonColor } from './sky.js?v=0.13.0';
+import { createFx } from './fx.js?v=0.13.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.13.0';
+import { createDay, dayU, installDay } from './day.js?v=0.13.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.12.0';
+} from './plan.js?v=0.13.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.12.0'), optional('./detail/furniture.js?v=0.12.0'), optional('./site.js?v=0.12.0'), optional('./detail/people.js?v=0.12.0'), optional('./detail/stuff.js?v=0.12.0'), optional('./detail/kit.js?v=0.12.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.13.0'), optional('./detail/furniture.js?v=0.13.0'), optional('./site.js?v=0.13.0'), optional('./detail/people.js?v=0.13.0'), optional('./detail/stuff.js?v=0.13.0'), optional('./detail/kit.js?v=0.13.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -39,7 +39,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -72,6 +72,7 @@ if (SITE) {
   }
   for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
 }
+settings.loftH = clamp(+settings.loftH || 1.9, 0.8, 2.3);
 if (!['s', 'n', 'e', 'w'].includes(settings.roofHigh)) settings.roofHigh = 's';
 const roofY = roofUnder(settings.roofHigh);   // 屋根の裏の高さ
 settings.hour = clamp(+settings.hour || 12, 4, 19.5);
@@ -381,7 +382,7 @@ function buildWall(w, wi) {
       half: E, ud: { name: w.name, wallIdx: wi, isWall: true, wallL: L, paintKey: `w${wi}s${sec}`, faces: true, sidingFaces: w.ext ? [0, 1, 2, 3, 4, 5].filter((i) => !faces.inner.includes(i)) : [] },
     });
     // 3階の外壁と、勾配天井の部屋を囲む壁は、屋根の裏まで立ち上げる
-    if (part && y1 === top && y1 <= vTop && L === 2 && (w.ext || byVault(w, (s0 + s1) / 2))) slant(part, 0, null);
+    if (part && y1 === top && y1 <= vTop && L === 2 && (w.ext || byVault(w, (s0 + s1) / 2))) { slant(part, 0, null); cur.col[cur.col.length - 1].y1 += 1.2; }
     // 巾木（床から立つ部分の、室内側だけ）
     const b0 = Math.max(s0, w.baseFrom ?? -Infinity);   // baseFrom: 土間に面する部分には巾木を付けない
     if (y0 <= fl + 0.002 && y1 > fl + 0.1 && w.y0 !== 0 && s1 - b0 > 0.01) {
@@ -549,6 +550,7 @@ function winderH(s, x, z) {
 }
 
 function buildThing(f, i, isFurn) {
+  if (f.kind === 'loft') f = { ...f, h: settings.loftH };
   const y0 = f.base !== undefined ? f.base : FL[f.L];
   const parent = isFurn ? furnGroup : staticGroup;
   const g = isFurn ? 'furn' : 'fix';
@@ -576,7 +578,13 @@ function buildThing(f, i, isFurn) {
     if (main) built.traverse((o) => { if (o.isMesh && o.material === main) o.userData.paintKey = (isFurn ? 'u' : 'f') + i; });
     built.userData.lv = f.L;
     parent.add(built);
-    if (f.shape === 'oval') {
+    if (f.kind === 'loft') {
+      // 下をくぐれるように、床板・柱・はしごを分けて当たりを取る
+      const z1 = f.z0 + 0.1, top = y0 + f.h, c = (x0, x1, z0, z2, a, b) => cur.col.push({ x0, x1, z0, z1: z2, y0: a, y1: b, g, loft: true });
+      c(f.x0, f.x1, z1, f.z1, top - 0.12, top + 0.15);
+      for (const x of [f.x0, f.x1 - 0.07]) for (const z of [z1, f.z1 - 0.07]) c(x, x + 0.07, z, z + 0.07, y0, top);
+      c(f.x1 - 0.49, f.x1 - 0.09, f.z0, z1, y0, top); built.userData.loft = true;
+    } else if (f.shape === 'oval') {
       // 楕円は細い短冊に分けて当たりを取る（四角い角の空いている所は通れる）
       const n = 12, cx = (f.x0 + f.x1) / 2, cz = (f.z0 + f.z1) / 2, rx = (f.x1 - f.x0) / 2, rz = (f.z1 - f.z0) / 2;
       for (let k = 0; k < n; k++) {
@@ -588,7 +596,7 @@ function buildThing(f, i, isFurn) {
     const mat = isFurn ? MAT.furn : (MAT[f.color] || MAT.cab);
     box(f.x0, f.x1, y0, y0 + f.h, f.z0, f.z1, mat, { ud: { name: f.name, paintKey: (isFurn ? 'u' : 'f') + i }, edges: true, parent, g });
   }
-  cur.map[f.L].push({ t: isFurn ? 'furn' : 'fix', oval: f.shape === 'oval', x0: f.x0, x1: f.x1, z0: f.z0, z1: f.z1 });
+  cur.map[f.L].push({ t: isFurn ? 'furn' : 'fix', loft: f.kind === 'loft', oval: f.shape === 'oval', x0: f.x0, x1: f.x1, z0: f.z0, z1: f.z1 });
 }
 
 /* ---------- 周辺（地面・道路・近所の建物）---------- */
@@ -1083,7 +1091,7 @@ function moveStick(e) {
 }
 /** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
 function placeStick() {
-  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox'].map($).find((b) => !b.hidden);
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox'].map($).find((b) => !b.hidden);
   document.body.classList.toggle('sheet-open', !!s);
   // 横持ちのスマホでは箱が右に出るので、丸は動かさない。縦持ちでは下の切り替えボタンのぶんも上げる
   const land = matchMedia('(orientation: landscape) and (max-height: 500px)').matches, phone = matchMedia('(max-width: 520px)').matches;
@@ -1497,7 +1505,7 @@ function closeSheets() {
   if (!$('#winBox').hidden) closeWin();
 }
 function setMode(m) {
-  if (m !== 'walk') { openSun(false); openMorn(false); }
+  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); }
   mode = m;
   closeSheets();
   measureA = null; if (!measures.length) $('#measureText').textContent = '測りたい2点を順にタップしてください';
@@ -1635,7 +1643,7 @@ function showSun() {
 }
 function openSun(on) {
   if (on === sunOpen) return;
-  if (on) { openMorn(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
+  if (on) { openMorn(false); openLoft(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
   sunOpen = on; sunMini = false; sunKey = '';
   $('#sunBox').hidden = !on; $('#sunBtn').classList.toggle('on', on); $('#sunBtn').setAttribute('aria-pressed', on);
   if (overhead) applyCut();   // 開いている間は壁を切らない（切ると、本当は壁で止まる光まで入る）
@@ -1887,6 +1895,60 @@ function putPerson(id) {
   buildPeople();
   return true;
 }
+/* ---------- 納戸のロフトベッド ---------- */
+const loftI = furniture.findIndex((f) => f.kind === 'loft'), LOFT = furniture[loftI];
+let loftOpen = false, loftUp = false;   // 高さの画面を開いているか、上に乗っているか
+const inVault = () => levelOf(player.feet) === VAULT.L && player.x >= VAULT.x0 && player.x <= VAULT.x1 && player.z >= VAULT.z0 && player.z <= VAULT.z1;
+/** ベッドだけ作り直す */
+function rebuildLoft() {
+  const old = furnGroup.children.find((o) => o.userData.loft);
+  if (old) { const ms = new Set(); old.traverse((o) => { if (o.isMesh) { ms.add(o); o.geometry.dispose(); } }); furnGroup.remove(old); ST.pick = ST.pick.filter((o) => !ms.has(o)); }
+  ST.col = ST.col.filter((c) => !c.loft); ST.map[2] = ST.map[2].filter((c) => !c.loft);
+  cur = ST; buildThing(LOFT, loftI, true);
+  merge(); applyPaints(); applyIndoor(furnGroup); applyCut();
+}
+/** ベッドの上と下の空き（m）。上はマットレスから天井まで（ベッドの四隅の、いちばん低い所と高い所） */
+function loftRoom(h = settings.loftH) {
+  const c = [LOFT.x0, LOFT.x1].flatMap((x) => [LOFT.z0 + 0.1, LOFT.z1].map((z) => roofY(x, z) - FL[2])), m = h + 0.15;
+  return { under: h - 0.12, lo: Math.min(...c) - m, hi: Math.max(...c) - m, sit: settings.height / 100 * 0.53 + 0.05 };
+}
+function showLoft() {
+  const q = loftRoom(), t = settings.height, cm = (v) => Math.round(v * 100);
+  $('#loftRange').value = settings.loftH; $('#loftOut').textContent = `${cm(settings.loftH)}cm`;
+  const up = q.lo >= q.sit ? `身長${t}cmの人が起き上がれる` : q.hi >= q.sit ? '起き上がれるのは天井の高い側だけ' : '起き上がると頭がつかえる';
+  const dn = q.under * 100 >= t + 3 ? `身長${t}cmの人が立てる` : q.under >= 1.25 ? 'かがんで入る（座って使える）' : q.under >= 0.9 ? '床に座れる' : '収納向き';
+  $('#loftText').replaceChildren(el('div', {}, el('b', {}, `上の空き ${cm(q.lo)}〜${cm(q.hi)}cm`), `：${up}`), el('div', {}, el('b', {}, `下の空き ${cm(q.under)}cm`), `：${dn}`));
+  $('#loftUp').textContent = loftUp ? '下りる' : '上に座って見る';
+}
+function openLoft(on) {
+  if (on === loftOpen) return;
+  if (on) { openSun(false); openMorn(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; if (!settings.furniture) { settings.furniture = true; furnGroup.visible = true; saveSettings(); showStuff(); showSettings(); } }
+  else loftDown();
+  loftOpen = on; $('#loftBox').hidden = !on; $('#loftBtn').classList.toggle('on', on); $('#loftBtn').setAttribute('aria-pressed', on);
+  if (on) showLoft(); placeStick();
+}
+const loftSeat = () => ({ x: (LOFT.x0 + LOFT.x1) / 2, z: LOFT.z1 - 0.55, y: FL[2] + settings.loftH + 0.15 });
+function loftDown() {
+  if (!loftUp) return;
+  loftUp = false; eyeOver = null; tp(1.3, 4.95, FL[2], Math.PI - 0.3, 0.1); if (loftOpen) showLoft();
+}
+$('#loftBtn').addEventListener('click', () => openLoft(!loftOpen));
+$('#loftClose').addEventListener('click', () => openLoft(false));
+$('#loftRange').addEventListener('input', (e) => {
+  settings.loftH = +e.target.value; saveSettings(); rebuildLoft();
+  if (loftUp) player.feet = loftSeat().y;
+  showLoft(); shadowDirty = true; invalidate();
+});
+$('#loftUp').addEventListener('click', () => {
+  if (loftUp) { loftDown(); return; }
+  if (overhead) setOverhead(false);
+  const s = loftSeat(); loftUp = true; eyeOver = settings.height / 100 * 0.46; tp(s.x, s.z, s.y, 0, 0); showLoft();
+});
+$('#loftGo').addEventListener('click', () => {
+  if (overhead) setOverhead(false);
+  $('#panel').hidden = true; tp(1.3, 4.95, FL[2], Math.PI - 0.3, 0.1); updateHud(); openLoft(true);
+});
+
 /* ---------- 朝の動き（起きてから出かけるまで）---------- */
 let morn = null;   // 見ている間だけ中身がある
 const mornGroup = new THREE.Group(); world.add(mornGroup);
@@ -1911,7 +1973,7 @@ const mornClock = (t) => hhmm(settings.up1 + t / 3600);
 function openMorn(on) {
   if (on === !!morn) return;
   if (on) {
-    openSun(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
+    openSun(false); openLoft(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
     const st = { x: 2.6, z: -2.6, f: 0 };
     try {
       const m = { t: 0, play: false, mini: false, follow: 'a', lamp: false, hour: settings.hour, third: settings.third, sunT: -1, wall: 0 };
@@ -2241,6 +2303,8 @@ function frame(now) {
 function updateHud() {
   const name = roomName();
   $('#room').textContent = name;
+  const iv = inVault(); $('#loftBtn').hidden = !iv; if (!iv && loftOpen) openLoft(false);
+  if (loftUp && player.feet < loftSeat().y - 0.3) { loftUp = false; eyeOver = null; if (loftOpen) showLoft(); }
   const L = levelOf(player.feet), outside = name === '外';
   syncLevel();
   $$('#spots button').forEach((b) => { const on = +b.dataset.spot === (outside ? 0 : L + 1); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
@@ -2248,7 +2312,7 @@ function updateHud() {
   if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen) showLux();
   drawMap();
   const r = canvas.getBoundingClientRect();
-  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox'].some((q) => !$(q).hidden);
+  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox'].some((q) => !$(q).hidden);
   const hit = quiet ? null : pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
   if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
@@ -2270,7 +2334,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.12.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.13.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2327,6 +2391,7 @@ window.__hw = {
     counts: { colliders: colliders.length, pickables: pickables.length, doors: doors.length },
   }),
   ceil: (x, z, f) => { const r = new THREE.Raycaster(new THREE.Vector3(x, f + 2.1, z), new THREE.Vector3(0, 1, 0)); const h = r.intersectObjects(pickables, false)[0]; return h ? h.distance + 2.1 : null; },
+  loft: () => ({ ...loftRoom(), h: settings.loftH, up: loftUp, open: loftOpen }),
   setMode, hits: (x, z, f) => blocked(x, z, f), sun: openSun, morn: openMorn, mornAt: (t) => { mornSeek(t); return morn.pos; }, mornRes: () => morn && { ...morn.res, all: Object.fromEntries(Object.entries(morn.all).map(([k, r]) => [k, { end: r.end, cross: r.cross, people: r.people.map(({ segs, ...p }) => p) }])), t: morn.t, play: morn.play, follow: morn.follow, lamp: morn.lamp },
   sunAt: (s, h) => { const q = sunAt(s, h); return { alt: q.alt / RAD, bearing: q.bearing, ...sunTimes(s) }; }, lit: litTimes, neighbours: () => (SITE ? SITE.buildings.filter((b) => /想定/.test(b.name || '')).map((b) => ({ name: b.name, bb: b.bb, h: b.h })) : []),
   over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
