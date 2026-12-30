@@ -1,18 +1,18 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.10.0';
-import { createSky, horizonColor } from './sky.js?v=0.10.0';
-import { createFx } from './fx.js?v=0.10.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.10.0';
-import { createDay, dayU, installDay } from './day.js?v=0.10.0';
+import * as TEX from './tex.js?v=0.11.0';
+import { createSky, horizonColor } from './sky.js?v=0.11.0';
+import { createFx } from './fx.js?v=0.11.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.11.0';
+import { createDay, dayU, installDay } from './day.js?v=0.11.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.10.0';
+} from './plan.js?v=0.11.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.10.0'), optional('./detail/furniture.js?v=0.10.0'), optional('./site.js?v=0.10.0'), optional('./detail/people.js?v=0.10.0'), optional('./detail/stuff.js?v=0.10.0'), optional('./detail/kit.js?v=0.10.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.11.0'), optional('./detail/furniture.js?v=0.11.0'), optional('./site.js?v=0.11.0'), optional('./detail/people.js?v=0.11.0'), optional('./detail/stuff.js?v=0.11.0'), optional('./detail/kit.js?v=0.11.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -39,7 +39,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, wake: 6.5, dress: '1', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -73,7 +73,7 @@ if (SITE) {
   for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
 }
 settings.hour = clamp(+settings.hour || 12, 4, 19.5);
-settings.wake = clamp(+settings.wake || 6.5, 5, 9); if (!['1', '3'].includes(settings.dress)) settings.dress = '1';
+settings.up1 = clamp(+settings.up1 || 7, 5, 9); if (!['a', 'b'].includes(settings.kidBy)) settings.kidBy = 'a';
 settings.fov = clamp(+settings.fov || 70, 50, 100);
 settings.adultH = clamp(+settings.adultH || 160, 140, 190);
 if (!['summer', 'equinox', 'winter'].includes(settings.season)) settings.season = 'equinox';
@@ -1857,11 +1857,11 @@ function mornFigs() {
 /** 道順と時刻を計算し直す */
 function mornCalc() {
   const res = {};
-  for (const d of ['1', '3']) res[d] = simulate(morn.nav, FL, { dress3: d === '3' });
-  morn.all = res; morn.res = res[settings.dress];
+  for (const kid of ['a', 'b']) res[kid] = simulate(morn.nav, FL, { kid });
+  morn.all = res; morn.res = res[settings.kidBy];
   morn.t = clamp(morn.t, 0, morn.res.end);
 }
-const mornClock = (t) => hhmm(settings.wake + t / 3600);
+const mornClock = (t) => hhmm(settings.up1 + t / 3600);
 function openMorn(on) {
   if (on === !!morn) return;
   if (on) {
@@ -1908,7 +1908,7 @@ function placeMorn(snap) {
     if (q.kind === 'walk' || snap || m.yawFor !== q.label) { const d = Math.atan2(Math.sin(q.yaw - player.yaw), Math.cos(q.yaw - player.yaw)); player.yaw += snap ? d : d * 0.18; if (Math.abs(d) < 0.03 || snap) m.yawFor = q.label; }
     if (snap) syncCamera(true);
   }
-  const hour = settings.wake + m.t / 3600;
+  const hour = settings.up1 + m.t / 3600;
   if (Math.abs(hour - m.sunT) > (m.play ? 0.05 : 0.002)) { m.sunT = hour; settings.hour = clamp(hour, 4, 19.5); updateSun(); }
   mornLamp();
   if (snap || ++m.wall % 3 === 0) shadowDirty = true;
@@ -1943,11 +1943,11 @@ function drawBars() {
     }
     box.append(el('b', {}, p.name.replace(/（.*/, '')), bar);
   }
-  const min = (s) => Math.round(s / 60), R = morn.res, o = morn.all[settings.dress === '1' ? '3' : '1'], T = $('#mornSum'); T.textContent = '';
-  for (const p of R.people) T.append(el('div', {}, el('b', {}, p.name), `：歩く ${Math.round(p.walk)}m・階段 ${p.stairs}回・待ち ${min(p.wait)}分` + (p.wait > 30 ? `（${Object.keys(p.waits).join('・')}）` : '')));
+  const min = (s) => Math.round(s / 60), R = morn.res, o = morn.all[settings.kidBy === 'a' ? 'b' : 'a'], T = $('#mornSum'); T.textContent = '';
+  for (const p of R.people) T.append(el('div', {}, el('b', {}, p.name), `：歩く ${Math.round(p.walk)}m・階段 ${p.stairs}回・手が空く ${min(p.idle)}分・順番待ち ${min(p.wait)}分` + (p.wait > 30 ? `（${Object.keys(p.waits).join('・')}）` : '')));
   const sum = (r, k) => r.people.reduce((a, p) => a + p[k], 0), sg = (v, u) => (v === 0 ? '同じ' : `${v > 0 ? '+' : '−'}${Math.abs(v)}${u}`);
-  T.append(el('div', {}, `起床から出発まで ${min(R.end)}分・階段のすれ違い ${R.cross}回`));
-  T.append(note(`着替えを${settings.dress === '1' ? '3階の寝室' : '1階のWICL'}にすると：3人の階段 ${sg(sum(o, 'stairs') - sum(R, 'stairs'), '回')}・歩く長さ ${sg(Math.round(sum(o, 'walk') - sum(R, 'walk')), 'm')}・出発 ${sg(min(o.end) - min(R.end), '分')}`));
+  T.append(el('div', {}, `出発 ${mornClock(R.end)}（起床から ${min(R.end)}分）・階段のすれ違い ${R.cross}回`));
+  T.append(note(`朝食後の子どもの支度を${settings.kidBy === 'a' ? '大人2' : '大人1'}がすると：出発 ${mornClock(o.end)}（${sg(min(o.end) - min(R.end), '分')}）・階段 ${sg(sum(o, 'stairs') - sum(R, 'stairs'), '回')}・歩く長さ ${sg(Math.round(sum(o, 'walk') - sum(R, 'walk')), 'm')}`));
 }
 function showMorn(quick) {
   if (!morn) return;
@@ -1962,7 +1962,7 @@ function showMorn(quick) {
   const box = $('#mornNow'); box.textContent = '';
   for (const p of m.res.people) { const q = m.pos[p.id]; box.append(el('div', {}, el('b', {}, p.name.replace(/（.*/, '')), `：${q.label}（${mornPlace(q)}）`)); }
   const v = m.lux; box.append(note(v == null ? '' : `追っている人の場所：電気なしで約 ${fmt(roundLux(v))} ルクス${m.lamp ? '。暗いので電気をつけて表示' : ''}`));
-  $('#mornWake').value = String(settings.wake); $('#mornSeason').value = settings.season; $('#mornDress').value = settings.dress;
+  $('#mornWake').value = String(settings.up1); $('#mornSeason').value = settings.season; $('#mornKid').value = settings.kidBy;
 }
 function mornSeek(t) { morn.t = clamp(t, 0, morn.res.end); placeMorn(true); showMorn(); }
 $('#mornBtn').addEventListener('click', () => openMorn(!morn));
@@ -1978,7 +1978,7 @@ $('#mornMore').addEventListener('click', () => { morn.mini = false; showMorn(); 
 $('#mornRange').addEventListener('input', (e) => { morn.play = false; mornSeek(+e.target.value); });
 $('#mornBars').addEventListener('click', (e) => { const r = $('#mornTrack').getBoundingClientRect(); morn.play = false; mornSeek((e.clientX - r.left) / r.width * morn.res.end); });
 $$('#mornWho button').forEach((b) => b.addEventListener('click', () => { morn.follow = b.dataset.who; placeMorn(true); showMorn(); }));
-for (const [id, k, f] of [['#mornWake', 'wake', Number], ['#mornSeason', 'season', String], ['#mornDress', 'dress', String]]) $(id).addEventListener('change', (e) => {
+for (const [id, k, f] of [['#mornWake', 'up1', Number], ['#mornSeason', 'season', String], ['#mornKid', 'kidBy', String]]) $(id).addEventListener('change', (e) => {
   settings[k] = f(e.target.value); const h = settings.hour; settings.hour = morn.hour; saveSettings(); settings.hour = h;
   mornCalc(); morn.sunT = -1; drawBars(); placeMorn(true); showMorn(); showSettings();
 });
@@ -2224,7 +2224,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.10.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.11.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');

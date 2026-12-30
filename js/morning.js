@@ -10,12 +10,9 @@ export function placesOf(FL) {
     bed1: { x: 0.5, z: 2.45, f: c, yaw: 0, lie: { x: 0.45, y: c + 0.56, z0: 0.3 } },
     bed2: { x: 1.15, z: 2.45, f: c, yaw: 0, lie: { x: 1.15, y: c + 0.56, z0: 0.3 } },
     bedC: { x: 2.1, z: 2.45, f: c, yaw: 0, lie: { x: 2.13, y: c + 0.56, z0: 0.35 } },
-    wake: { x: 2.75, z: 2.5, f: c, yaw: 0.6 },
-    wc3: { x: 2.92, z: 6.95, f: c, yaw: Math.PI }, wc2: { x: 2.92, z: 6.78, f: b, yaw: Math.PI }, wc2out: { x: 2.75, z: 6.0, f: b, yaw: Math.PI },
+    wc3: { x: 2.92, z: 6.95, f: c, yaw: Math.PI }, wc3out: { x: 2.95, z: 6.2, f: c, yaw: Math.PI }, hall3: { x: 2.05, z: 6.2, f: c, yaw: -HALF },
     basin: { x: 0.85, z: 7.0, f: a, yaw: HALF }, basinSide: { x: 0.85, z: 6.4, f: a, yaw: HALF },
     wicl: { x: 2.2, z: 6.7, f: a, yaw: -HALF }, wiclB: { x: 2.7, z: 7.55, f: a, yaw: HALF }, wiclC: { x: 2.2, z: 7.55, f: a, yaw: -HALF },
-    dress3: { x: 2.95, z: 2.6, f: c, yaw: 0 }, dress3B: { x: 2.1, z: 2.5, f: c, yaw: -HALF }, dress3C: { x: 2.6, z: 2.5, f: c, yaw: HALF },
-    washer: { x: 1.1, z: 8.7, f: a, yaw: Math.PI },
     cook: { x: 1.05, z: 6.3, f: b, yaw: HALF },
     seat1: { x: 1.27, z: 4.05, f: b, yaw: 0, sit: 0.45 }, seat2: { x: 0.42, z: 2.54, f: b, yaw: Math.PI, sit: 0.45 }, seatC: { x: 1.27, z: 2.54, f: b, yaw: Math.PI, sit: 0.45 },
     shoe1: { x: 0.75, z: 3.55, f: 0.281, yaw: 0 }, shoe2: { x: 1.2, z: 3.95, f: 0.281, yaw: 0.6 }, shoeC: { x: 1.2, z: 3.45, f: 0.281, yaw: 0 },
@@ -28,26 +25,31 @@ export const PERSONS = [
   { id: 'c', name: '子ども（3歳）', kind: 'child', h: 0.95, speed: 0.6, bed: 'bedC', color: '#ef6c00' },
 ];
 // 1つずつ「何を・どこで・何分」。res: 1組しか使えない場所、join: 相手がそろうまで始めない、kid: 子どもの速さで歩く、at: 起床からの分
-function planOf(dress3) {
-  const [w1, w2, wc] = dress3 ? ['dress3', 'dress3B', 'dress3C'] : ['wicl', 'wiclB', 'wiclC'];
-  return {
-    a: [
-      { t: '起きる', p: 'bed1', m: 1, at: 0 }, { t: 'トイレ', p: 'wc3', m: 3, res: '3階トイレ' }, { t: '洗顔', p: 'basin', m: 4, res: '洗面台' },
-      { t: '朝食づくり', p: 'cook', m: 18 }, { t: '朝食', p: 'seat1', m: 15, join: 'meal' }, { t: '食器の片づけ', p: 'cook', m: 7 },
-      { t: '着替え', p: w1, m: 6 }, { t: '歯みがき・化粧', p: 'basin', m: 8, res: '洗面台' }, { t: '靴をはく', p: 'shoe1', m: 2, join: 'go' }, { t: '出発', p: 'out1', m: 0.3 },
-    ],
-    b: [
-      { t: '起きる', p: 'bed2', m: 1, at: 15 }, { t: 'トイレ', p: 'wc3', m: 3, res: '3階トイレ' }, { t: '洗顔・ひげそり', p: 'basin', m: 6, res: '洗面台' },
-      { t: '着替え', p: w2, m: 5 }, { t: '洗濯機を回す', p: 'washer', m: 4 }, { t: '子どもを起こす', p: 'wake', m: 3, join: 'wake' },
-      { t: 'トイレの付き添い', p: 'wc2out', m: 4, join: 'potty', kid: true, res: '2階トイレ' }, { t: '朝食', p: 'seat2', m: 15, join: 'meal' },
-      { t: '子どもの歯みがき', p: 'basin', m: 5, join: 'teeth', kid: true, res: '洗面台' }, { t: '子どもの着替え', p: w2, m: 6, join: 'dress', kid: true },
-      { t: '歯みがき', p: 'basin', m: 3, res: '洗面台' }, { t: '靴をはく', p: 'shoe2', m: 2, join: 'go' }, { t: '出発', p: 'out2', m: 0.3 },
-    ],
-    c: [
-      { t: '起こされる', p: 'bedC', m: 3, join: 'wake', lie: true }, { t: 'トイレ', p: 'wc2', m: 4, join: 'potty' }, { t: '朝食', p: 'seatC', m: 15, join: 'meal' },
-      { t: '歯みがき', p: 'basinSide', m: 5, join: 'teeth' }, { t: '着替え', p: wc, m: 6, join: 'dress' }, { t: '靴をはく', p: 'shoeC', m: 2, join: 'go' }, { t: '出発', p: 'outC', m: 0.3 },
-    ],
-  };
+// 朝食が終わるまで1階へは下りない。洗面と着替えは最後に1階で行う。大人1は朝食、大人2と子どもは30分あとに起きる（施主の予定）
+// kid: 朝食のあと、子どもの洗面と着替えを見る人（'a' 大人1 | 'b' 大人2）
+function planOf(kid) {
+  const a = [
+    { t: '起きる', p: 'bed1', m: 1, at: 0 }, { t: 'トイレ', p: 'wc3', m: 3, res: '3階トイレ' }, { t: '朝食づくり', p: 'cook', m: 28 },
+    { t: '朝食', p: 'seat1', m: 13, join: 'meal' }, { t: '食器の片づけ', p: 'cook', m: 7 },
+  ];
+  const b = [
+    { t: '起きる', p: 'bed2', m: 1, at: 30 }, { t: '子どものトイレの付き添い', p: 'wc3out', m: 4, join: 'potty', kid: true, res: '3階トイレ' },
+    { t: 'トイレ', p: 'wc3', m: 3, join: 'bwc', res: '3階トイレ' }, { t: '朝食', p: 'seat2', m: 13, join: 'meal', kid: true },
+    { t: '洗面', p: 'basin', m: 8, res: '洗面台' }, { t: '着替え', p: 'wiclB', m: 5 },
+  ];
+  const c = [
+    { t: '起きる', p: 'bedC', m: 1, at: 30 }, { t: 'トイレ', p: 'wc3', m: 4, join: 'potty' }, { t: '大人2を待つ', p: 'hall3', m: 3, join: 'bwc' }, { t: '朝食', p: 'seatC', m: 20, join: 'meal' },
+  ];
+  if (kid === 'a') {
+    a.push({ t: '子どもの洗面', p: 'basin', m: 5, join: 'wash', kid: true, res: '洗面台' }, { t: '洗面', p: 'basin', m: 8, join: 'own', res: '洗面台' }, { t: '子どもの着替え', p: 'wicl', m: 6, join: 'dress', kid: true }, { t: '着替え', p: 'wicl', m: 5 });
+    c.push({ t: '洗面', p: 'basinSide', m: 5, join: 'wash' }, { t: '大人1の洗面を待つ', p: 'basinSide', m: 8, join: 'own' }, { t: '着替え', p: 'wiclC', m: 6, join: 'dress' });
+  } else {
+    a.push({ t: '洗面', p: 'basin', m: 8, kid: true, res: '洗面台' }, { t: '着替え', p: 'wicl', m: 5 });
+    b.push({ t: '子どもの着替え', p: 'wiclB', m: 6, join: 'dress' }, { t: '子どもの洗面', p: 'basin', m: 5, join: 'wash', kid: true, res: '洗面台' });
+    c.push({ t: '着替え', p: 'wiclC', m: 6, join: 'dress' }, { t: '洗面', p: 'basinSide', m: 5, join: 'wash' });
+  }
+  for (const [q, n] of [[a, '1'], [b, '2'], [c, 'C']]) q.push({ t: '靴をはく', p: 'shoe' + n, m: 2, join: 'go' }, { t: '出発', p: 'out' + n, m: 0.3 });
+  return { a, b, c };
 }
 
 /* ---------- 道順 ---------- */
@@ -107,9 +109,9 @@ function measure(pts, speed) {
 
 /* ---------- 一日の始まりを通して計算する ---------- */
 /** 結果の時刻は、起床からの秒 */
-export function simulate(nav, FL, { dress3 = false } = {}) {
-  const PL = placesOf(FL), plan = planOf(dress3), busy = {}, S = {}, kidSpeed = PERSONS[2].speed;
-  for (const p of PERSONS) S[p.id] = { p, i: 0, phase: 'next', at: p.bed, free: 0, segs: [], walk: 0, rise: 0, wait: 0, waits: {} };
+export function simulate(nav, FL, { kid = 'a' } = {}) {
+  const PL = placesOf(FL), plan = planOf(kid), busy = {}, S = {}, kidSpeed = PERSONS[2].speed;
+  for (const p of PERSONS) S[p.id] = { p, i: 0, phase: 'next', at: p.bed, free: 0, segs: [], walk: 0, rise: 0, wait: 0, idle: 0, waits: {} };
   const joined = (key) => PERSONS.every((p) => !plan[p.id].some((s) => s.join === key) || (S[p.id].phase === 'ready' && plan[p.id][S[p.id].i].join === key));
   const all = Object.values(S);
   let t = 0;
@@ -136,7 +138,8 @@ export function simulate(nav, FL, { dress3 = false } = {}) {
       for (const o of mates) {
         const u = plan[o.p.id][o.i], w = t - o.arr;
         if (w > 2) {
-          o.segs.push({ type: 'wait', t0: o.arr, t1: t, p: o.at, why: o.block || (u.join === 'wake' ? '' : 'みんなを待つ'), res: !!o.block, lie: !!u.lie });
+          o.segs.push({ type: 'wait', t0: o.arr, t1: t, p: o.at, why: o.block || 'みんなを待つ', res: !!o.block, lie: !!u.lie });
+          if (!o.block) o.idle += w;
           if (o.block) { o.wait += w; o.waits[o.block] = (o.waits[o.block] || 0) + w; }
         }
         o.block = null; if (u.res) { busy[u.res] = o.p.id; o.held = u.res; }
@@ -153,7 +156,7 @@ export function simulate(nav, FL, { dress3 = false } = {}) {
     return r;
   }));
   for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) for (const u of stair[i]) for (const v of stair[j]) if (u.fl === v.fl && u.d !== v.d && u.t0 < v.t1 && v.t0 < u.t1) cross++;
-  const people = all.map((q, i) => ({ id: q.p.id, name: q.p.name, segs: q.segs, walk: q.walk, stairs: stair[i].length, rise: q.rise, wait: q.wait, waits: q.waits, up: q.segs[0].t0 }));
+  const people = all.map((q, i) => ({ id: q.p.id, name: q.p.name, segs: q.segs, walk: q.walk, stairs: stair[i].length, rise: q.rise, wait: q.wait, idle: q.idle, waits: q.waits, up: q.segs[0].t0 }));
   return { people, end: Math.max(...people.map((p) => p.segs[p.segs.length - 1].t1)), cross, places: PL };
 }
 
