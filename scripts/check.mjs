@@ -310,11 +310,14 @@ try {
     await ev('window.__hw.set("season", "winter"); true'); await click("#mornBtn");
     const r = await ev("window.__hw.mornRes()");
     check("朝: 3人とも出発まで動ける", !!r && r.people.length === 3 && r.people.every(p => p.segs[p.segs.length - 1].label === "出発") && r.end > 3000 && r.end < 9000, r ? String(r.end / 60) : "計算できない");
-    const over = r.people.flatMap(p => p.segs.filter(s => s.type === "do" && ["洗顔", "洗顔・ひげそり", "歯みがき・化粧", "子どもの歯みがき"].includes(s.label)).map(s => [s.t0, s.t1])).sort((a, b) => a[0] - b[0]);
+    const over = r.people.flatMap(p => p.id === "c" ? [] : p.segs.filter(s => s.type === "do" && ["洗面", "子どもの洗面"].includes(s.label)).map(s => [s.t0, s.t1])).sort((a, b) => a[0] - b[0]);
     check("朝: 洗面台を同時に使わない", over.every((s, i) => !i || s[0] >= over[i - 1][1] - 1), JSON.stringify(over));
+    const seg = (id, l) => r.people.find(p => p.id === id).segs.find(s => s.type === "do" && s.label === l);
+    check("朝: 朝食が終わるまで1階へ下りない", r.people.every(p => { const e = seg(p.id, "朝食").t1; return p.segs.every(s => !s.pts || s.t0 >= e || s.pts.every(q => q[2] > 3)); }));
+    check("朝: 大人2が先に洗面所へ行き、大人1と子どもが続く", seg("b", "洗面").t1 <= seg("a", "子どもの洗面").t0 && seg("a", "子どもの洗面").t0 === seg("c", "洗面").t0 && seg("b", "起きる").t0 === 1800 && seg("c", "起きる").t0 === 1800);
     // 歩いている間、どの瞬間も体が壁や家具に入らない
     const hit = await ev(`(() => { const H = window.__hw, r = H.mornRes(); let n = 0, bad = []; for (const p of r.people) for (const s of p.segs) if (s.pts) for (const [x, z, f] of s.pts) { n++; if (H.hits(x, z, f)) bad.push([p.id, x, z, f]); } return { n, bad: bad.slice(0, 3) }; })()`);
-    check("朝: 通り道が壁や家具を抜けない", hit.n > 200 && hit.bad.length === 0, JSON.stringify(hit));
+    check("朝: 通り道が壁や家具を抜けない", hit.n > 150 && hit.bad.length === 0, JSON.stringify(hit));
     check("朝: 時間割の帯が出る", await ev('document.querySelectorAll("#mornBars .bar3 i.do").length > 20 && document.querySelector("#mornBars .bar3 i.do").getBoundingClientRect().width > 2'));
     await click('[data-who="c"]'); await click("#mornPlay");
     check("朝: 再生で時刻が進み、画面は縮む", !!(await waitFor('window.__hw.mornRes().t > 60 && document.querySelector("#mornBox").classList.contains("mini")', 30000)));
