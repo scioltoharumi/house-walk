@@ -300,6 +300,29 @@ try {
     check("日当たり: ほかの操作に移ると閉じる", await ev('document.querySelector("#sunBox").hidden')); await setMode("walk");
   });
 
+  // 書斎の入り口と、朝の動き
+  section("朝", ["morning"], async () => {
+    await fresh();
+    await tp(2.0, 4.25, 5.853); const e1 = await walkTo(1.2, 4.25);
+    check("書斎: 東側の入り口から入れる", !!e1 && e1.reached === true && (await room()).startsWith("DEN"), JSON.stringify(e1));
+    await tp(1.2, 2.45, 5.853); const e2 = await walkTo(1.2, 3.4);
+    check("書斎: 北側の入り口はふさがっている", !!e2 && e2.reached === false, JSON.stringify(e2));
+    await ev('window.__hw.set("season", "winter"); true'); await click("#mornBtn");
+    const r = await ev("window.__hw.mornRes()");
+    check("朝: 3人とも出発まで動ける", !!r && r.people.length === 3 && r.people.every(p => p.segs[p.segs.length - 1].label === "出発") && r.end > 3000 && r.end < 9000, r ? String(r.end / 60) : "計算できない");
+    const over = r.people.flatMap(p => p.segs.filter(s => s.type === "do" && ["洗顔", "洗顔・ひげそり", "歯みがき・化粧", "子どもの歯みがき"].includes(s.label)).map(s => [s.t0, s.t1])).sort((a, b) => a[0] - b[0]);
+    check("朝: 洗面台を同時に使わない", over.every((s, i) => !i || s[0] >= over[i - 1][1] - 1), JSON.stringify(over));
+    // 歩いている間、どの瞬間も体が壁や家具に入らない
+    const hit = await ev(`(() => { const H = window.__hw, r = H.mornRes(); let n = 0, bad = []; for (const p of r.people) for (const s of p.segs) if (s.pts) for (const [x, z, f] of s.pts) { n++; if (H.hits(x, z, f)) bad.push([p.id, x, z, f]); } return { n, bad: bad.slice(0, 3) }; })()`);
+    check("朝: 通り道が壁や家具を抜けない", hit.n > 200 && hit.bad.length === 0, JSON.stringify(hit));
+    check("朝: 時間割の帯が出る", await ev('document.querySelectorAll("#mornBars .bar3 i.do").length > 20 && document.querySelector("#mornBars .bar3 i.do").getBoundingClientRect().width > 2'));
+    await click('[data-who="c"]'); await click("#mornPlay");
+    check("朝: 再生で時刻が進み、画面は縮む", !!(await waitFor('window.__hw.mornRes().t > 60 && document.querySelector("#mornBox").classList.contains("mini")', 30000)));
+    await click("#mornMiniPlay"); const h0 = await ev('window.__hw.state().settings.hour');
+    await click("#mornClose"); const h1 = await ev('window.__hw.state().settings.hour');
+    check("朝: 閉じると、元の時刻に戻る", h0 !== 12 && h1 === 12, `${h0} → ${h1}`);
+  });
+
   // A. 起動
   section("起動", ["a", "boot"], async () => {
     check("起動: __hw.ready が true", await ev("window.__hw.ready === true"));

@@ -4,7 +4,7 @@
 // 座標: 原点 = 両足の間の床。+y = 上。-z = 正面（顔の向き）。+x = 本人の右手側。
 // 下の表の数値はすべて「身長に対する割合」。大人と子どもは体つきが違うので表を分けてある。
 // 断面の表は下から上へ [y, 中心x, 中心z, 横半径, 奥行半径]。
-import { THREE, mesh, mat } from './kit.js?v=0.9.0';
+import { THREE, mesh, mat } from './kit.js?v=0.10.0';
 
 const SKIN = mat(0xe3b898, { rough: 0.75 });
 const SOCK = mat(0xe4e1da, { rough: 0.95 });
@@ -175,7 +175,18 @@ const CHILD = {
  * 人物を1人作る。kind: 'adult' | 'child'、height: 身長（m）、name: 指したときに出る名前。
  * 高さはちょうど height（髪の一番上）、足の裏が y=0。
  */
-export function buildPerson({ kind = 'adult', height, name } = {}) {
+/** 曲げた脚の形。太ももを前へ、ひざから下を真下へ向ける（座った姿勢用） */
+function bent(geo, hip, knee) {
+  const g = geo.clone(), p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i), z = p.getZ(i); if (y >= hip) continue;
+    if (y >= knee) p.setXYZ(i, p.getX(i), hip + z, -(hip - y)); else p.setXYZ(i, p.getX(i), hip - (knee - y), -(hip - knee) + z);
+  }
+  g.computeVertexNormals(); return g;
+}
+
+export function buildPerson({ kind = 'adult', height, name, color } = {}) {
+  const shirt = color ? mat(color, { rough: 0.95 }) : null, limbs = [];
   const P = kind === 'child' ? CHILD : ADULT;
   const s = height ?? P.height;
   const g = new THREE.Group();
@@ -184,24 +195,37 @@ export function buildPerson({ kind = 'adult', height, name } = {}) {
   const add = (geo, material) => {
     const m = mesh(g, geo, material, 0, 0, 0, g.userData.name);
     m.castShadow = m.receiveShadow = true;
+    return m;
   };
   /** 左右1つずつ */
-  const pair = (rows, material, o) => {
+  const pair = (rows, material, o, limb) => {
     if (!rows) return;
-    for (const k of [1, -1]) add(loft(s, rows.map(([y, x, z, rx, rz]) => [y, x * k, z, rx, rz]), o), material);
+    for (const k of [1, -1]) { const m = add(loft(s, rows.map(([y, x, z, rx, rz]) => [y, x * k, z, rx, rz]), o), material); if (limb) limbs.push({ m, k, limb, stand: m.geometry }); }
   };
 
-  add(loft(s, P.torso, { seg: 28, div: 2, p: 2.35, lo: 0.06, hi: 0.05 }), P.top);
+  add(loft(s, P.torso, { seg: 28, div: 2, p: 2.35, lo: 0.06, hi: 0.05 }), shirt || P.top);
   add(loft(s, P.neck, { seg: 14, div: 1 }), SKIN);
   add(loft(s, P.head, { seg: 24, div: 2, lo: 0.1, hi: 0.6 }), SKIN);
   add(loft(s, P.nose, { seg: 10, div: 1 }), SKIN);
   add(hairGeo(s, P.hair), P.hairMat);
   pair(P.ear, SKIN, { seg: 10, div: 1 });
-  pair(P.sleeve, P.top, { seg: 14, div: 2, lo: 0.12, hi: 0.15 });
-  pair(P.hand, SKIN, { seg: 12, div: 2 });
-  pair(P.thumb, SKIN, { seg: 8, div: 1 });
-  pair(P.leg, P.bottom, { seg: 18, div: 2, lo: 0.08, hi: 0.1 });
-  pair(P.shin, SKIN, { seg: 14, div: 2, lo: 0.1, hi: 0.1 });
-  pair(P.foot, SOCK, { seg: 18, div: 2, p: 2.2, lo: 0.0025 / P.foot[0][3], hi: 0.1 });
+  pair(P.sleeve, shirt || P.top, { seg: 14, div: 2, lo: 0.12, hi: 0.15 }, 'arm');
+  pair(P.hand, SKIN, { seg: 12, div: 2 }, 'arm');
+  pair(P.thumb, SKIN, { seg: 8, div: 1 }, 'arm');
+  pair(P.leg, P.bottom, { seg: 18, div: 2, lo: 0.08, hi: 0.1 }, 'leg');
+  pair(P.shin, SKIN, { seg: 14, div: 2, lo: 0.1, hi: 0.1 }, 'leg');
+  pair(P.foot, SOCK, { seg: 18, div: 2, p: 2.2, lo: 0.0025 / P.foot[0][3], hi: 0.1 }, 'leg');
+  const hip = (kind === 'child' ? 0.44 : 0.5) * s, knee = (kind === 'child' ? 0.225 : 0.275) * s, shoulder = (kind === 'child' ? 0.70 : 0.77) * s;
+  let sat = false;
+  /** 格好を変える。pose: 'stand' | 'walk' | 'sit' | 'lie'、step: 歩いた長さ（m）。座ったときの腰の高さは userData.hip */
+  g.userData.hip = hip;
+  g.userData.pose = (pose, step = 0) => {
+    if ((pose === 'sit') !== sat) { sat = pose === 'sit'; for (const l of limbs) if (l.limb === 'leg') l.m.geometry = sat ? (l.sit ||= bent(l.stand, hip, knee)) : l.stand; }
+    const a = pose === 'walk' ? Math.sin(step / (s * 0.4) * Math.PI) * 0.42 : 0;
+    for (const l of limbs) {
+      const c = l.limb === 'leg' ? hip : shoulder, r = l.limb === 'leg' ? a * l.k : pose === 'sit' ? 0.7 : -a * l.k * 0.8;
+      l.m.rotation.x = r; l.m.position.set(0, c - c * Math.cos(r), -c * Math.sin(r));
+    }
+  };
   return g;
 }
