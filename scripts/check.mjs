@@ -305,6 +305,8 @@ try {
     await fresh();
     await tp(2.0, 4.25, 5.853); const e1 = await walkTo(1.2, 4.25);
     check("書斎: 東側の入り口から入れる", !!e1 && e1.reached === true && (await room()).startsWith("DEN"), JSON.stringify(e1));
+    const cl = await ev("[[0.8, 4.9], [0.8, 7.8], [0.8, 1.5], [2, 6]].map(([x, z]) => window.__hw.ceil(x, z, 5.853))");
+    check("納戸: 屋根なりの勾配天井、ほかは平らで 2.35m", cl[0] > 2.6 && cl[1] - cl[0] > 0.25 && Math.abs(cl[2] - 2.35) < 0.01 && Math.abs(cl[3] - 2.35) < 0.01, JSON.stringify(cl));
     await tp(1.2, 2.45, 5.853); const e2 = await walkTo(1.2, 3.4);
     check("書斎: 北側の入り口はふさがっている", !!e2 && e2.reached === false, JSON.stringify(e2));
     await ev('window.__hw.set("season", "winter"); true'); await click("#mornBtn");

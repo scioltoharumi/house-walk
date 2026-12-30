@@ -20,13 +20,25 @@ export function installDay() {
     dayP = instanceMatrix * dayP;
   #endif
   vDayP = (modelMatrix * dayP).xyz;`);
-    sh.fragmentShader = 'varying vec3 vDayP;\nuniform highp sampler3D uDay;\nuniform float uDayMix, uDayBase;\nuniform vec3 uDayO, uDayS;\n' + sh.fragmentShader.replace('#include <aomap_fragment>', `
+    sh.fragmentShader = `varying vec3 vDayP;\nuniform highp sampler3D uDay;\nuniform float uDayMix, uDayBase;\nuniform vec3 uDayO, uDayS;
+// 壁の中の升（x が負）を除いて、まわり 8 升をなめらかに混ぜる
+vec4 dayAt(vec3 q) {
+  ivec3 n = textureSize(uDay, 0); vec3 p = q * vec3(n) - 0.5, b = floor(p), f = p - b;
+  vec4 a = vec4(0.0), s = vec4(0.0); float w = 0.0;
+  for (int i = 0; i < 8; i++) {
+    ivec3 o = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+    vec3 g = mix(1.0 - f, f, vec3(o)); float k = g.x * g.y * g.z;
+    vec4 t = texelFetch(uDay, clamp(ivec3(b) + o, ivec3(0), n - 1), 0);
+    if (t.x < 0.0) s += k * vec4(-t.x, t.yzw); else { a += k * t; w += k; }
+  }
+  return w > 0.02 ? a / w : a + s;
+}\n` + sh.fragmentShader.replace('#include <aomap_fragment>', `
   {
     vec3 dn = inverseTransformDirection(nonPerturbedNormal, viewMatrix);
     vec3 dq = (vDayP + dn * 0.1 - uDayO) / uDayS;
     float dayIn = uDayMix * step(0.0, min(dq.x, min(dq.y, dq.z))) * step(max(dq.x, max(dq.y, dq.z)), 1.0);
     if (dayIn > 0.0) {
-      vec4 d = texture(uDay, dq);
+      vec4 d = dayAt(dq);
       float lx = max(3.1416 * (d.x + 2.0 * dot(d.yzw, dn)), 0.6 * d.x);
       float f = clamp(pow(lx / 700.0, 0.45), 0.02, 1.25);   // 目の慣れに合わせて、暗い側を持ち上げて見せる
       reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, BRDF_Lambert(material.diffuseColor) * uDayBase * f, dayIn);
@@ -41,7 +53,7 @@ export function installDay() {
 
 /* ---------- 計算 ---------- */
 /**
- * geo: { W, D, top, E, slabs, walls:[{ dir, at, a, b, y0, y1, ext, sgn, holes:[{ a, b, y0, y1, glass }] }] }
+ * geo: { W, D, top（計算する高さ）, out（外から見た屋根の高さ）, E, slabs, walls:[{ dir, at, a, b, y0, y1, ext, sgn, holes:[{ a, b, y0, y1, glass }] }] }
  * out: { buildings, shaded(x,y,z,dx,dz,tan) }
  */
 export function createDay(geo, out) {
@@ -115,7 +127,7 @@ export function createDay(geo, out) {
     let c = fkey.get(key);
     if (c === undefined) {
       let mx = ez / len, mz = -ex / len; if (mx * ux + mz * uz > 0) { mx = -mx; mz = -mz; }
-      const g = Math.max(0.3, best * Math.abs(mx * ux + mz * uz)), d = Math.max(0, geo.top + 0.25 - h);
+      const g = Math.max(0.3, best * Math.abs(mx * ux + mz * uz)), d = Math.max(0, geo.out - h);
       c = fac.push({ x: x + ux * best + mx * 0.02, y: h, z: z + uz * best + mz * 0.02, nx: mx, nz: mz, sky: (1 - d / Math.hypot(d, g)) / 2 }) + 1;
       fkey.set(key, c);
     }
@@ -124,7 +136,7 @@ export function createDay(geo, out) {
   /** 外壁の一点から太陽の方を見て、この家に隠れるか */
   const byHouse = (p, s) => {
     let t0 = 0, t1 = 1e9;
-    for (const [o, d, lo, hi] of [[p.x, s.x, -geo.E, geo.W + geo.E], [p.z, s.z, -geo.E, geo.D + geo.E], [p.y, s.y, 0, geo.top + 0.25]]) {
+    for (const [o, d, lo, hi] of [[p.x, s.x, -geo.E, geo.W + geo.E], [p.z, s.z, -geo.E, geo.D + geo.E], [p.y, s.y, 0, geo.out]]) {
       if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) return false; continue; }
       const a = (lo - o) / d, b = (hi - o) / d; t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
     }
@@ -251,10 +263,11 @@ export function createDay(geo, out) {
       }
     }
     toVox(); yield;
-    // 壁の中の升は、隣の部屋の値で埋める（面の近くを読むときに 0 が混ざらないように）
+    // 壁の中の升は、隣り合う部屋の平均で埋め、壁の印として符号を負にする（表示側は印のない升だけを混ぜるので、明るい部屋の光が隣の暗い部屋ににじまない）
     const step = [1, -1, nx, -nx, nx * ny, -nx * ny];
     for (const v of fill) { let n = 0; const o = v * 4; for (const d of step) { const u = v + d; if (u < 0 || u >= N || wi[u * 8] < 0) continue; n++; for (let e = 0; e < 4; e++) vox[o + e] += vox[u * 4 + e]; } if (n) for (let e = 0; e < 4; e++) vox[o + e] /= n; }
     for (let i = 0; i < N * 4; i++) half[i] = THREE.DataUtils.toHalfFloat(Math.max(-60000, Math.min(60000, vox[i])));
+    for (const v of fill) half[v * 4] = THREE.DataUtils.toHalfFloat(-Math.min(60000, Math.abs(vox[v * 4])) - 1e-3);
     tex.needsUpdate = true;
   }
 

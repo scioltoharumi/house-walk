@@ -2,7 +2,7 @@
 // build(item) が THREE.Group を返す（知らない kind は null）。
 // 座標の約束は kit.js の冒頭を参照（原点=占有範囲の中心の床、+z=正面、背面=-d/2）。
 // 寸法はすべて w（幅）, d（奥行）, h（高さ）から割り出し、占有範囲の外に出さない。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.11.0';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.12.0';
 
 // ---- 共通の小道具 ----------------------------------------------------------
 
@@ -228,6 +228,61 @@ export const builders = {
       box(g, -w / 2 + t, w / 2 - t, y - t / 2, y + t / 2, -d / 2 + 0.008, d / 2 - 0.01, wood);   // 棚板
     }
     box(g, -w / 2 + t, w / 2 - t, 0.04, h - t, -d / 2, -d / 2 + 0.008, M.woodMid);               // 背板
+    return g;
+  },
+
+  /** 食器棚。下の台・中段の作業スペース・上の棚。向かって左の下は、炊飯器を置く引き出し式の棚 */
+  cupboard(item) {
+    const { g, w, d, h } = frame(item);
+    const c = tint(item, M.cab), t = 0.018, cT = 0.9, uB = 1.4, hw = w / 2, zb = d / 2 - FD, zu = d / 2 - 0.06 - FD, nx = -hw + w / 3;
+    box(g, -hw + 0.02, hw - 0.02, 0, 0.06, -d / 2, zb - 0.04, M.dark);                      // 足元
+    box(g, nx, hw, 0.06, cT - 0.03, -d / 2, zb, c);                                         // 下の台（右 2/3）
+    for (const x of [-hw, nx - t]) box(g, x, x + t, 0.06, cT - 0.03, -d / 2, zb, c);        // 左 1/3 は開いた棚
+    box(g, -hw + t, nx - t, 0.06, 0.08, -d / 2, zb, c);
+    box(g, -hw + t, nx - t, 0.42, 0.44, -d / 2 + 0.01, zb, M.wood);                         // 引き出し式の棚板
+    box(g, -hw + t, nx - t, 0.08, cT - 0.03, -d / 2, -d / 2 + 0.01, M.woodMid);
+    box(g, -hw, hw, cT - 0.03, cT, -d / 2, d / 2 - 0.005, M.counter);                       // 作業台
+    // 下の引き出し 3 段
+    box(g, nx, hw, 0.06, cT - 0.03, zb, zb + GV, M.seam);
+    for (const [a, b] of [[0.06, 0.4], [0.4, 0.66], [0.66, cT - 0.03]]) {
+      box(g, nx + GAP / 2, hw - GAP / 2, a + GAP / 2, b - GAP / 2, zb + GV, zb + GV + DT, c);
+      box(g, nx + w / 3 - 0.12, nx + w / 3 + 0.12, b - 0.05, b - 0.037, zb + GV + DT, zb + GV + DT + HP, M.chrome);
+    }
+    for (const s of [-1, 1]) box(g, s * hw, s * (hw - t), cT, uB, -d / 2, zu, c);           // 中段の側板
+    box(g, -hw + t, hw - t, cT, uB, -d / 2, -d / 2 + 0.01, c);                              // 中段の背板
+    box(g, -hw, hw, uB, h, -d / 2, zu, c);                                                  // 上の棚
+    doorRow(g, -hw, hw, uB, h, zu, 3, c, uB + 0.12, 0.12);
+    return g;
+  },
+
+  /** 家庭用ミシン。正面から見て左が針、右がはずみ車 */
+  sewing(item) {
+    const { g, w, d, h } = frame(item);
+    const c = tint(item, M.white, { rough: 0.45 }), hw = w / 2, z = d * 0.36;
+    box(g, -hw, hw - 0.02, 0, 0.065, -z, z, c);                                             // 土台
+    box(g, hw - 0.13, hw - 0.02, 0.065, h - 0.02, -z, z, c);                                // 右の柱
+    box(g, -hw + 0.03, hw - 0.02, h * 0.62, h - 0.02, -z, z, c);                            // 腕
+    box(g, -hw + 0.03, -hw + 0.12, h * 0.46, h * 0.62, -z * 0.8, z * 0.8, c);               // 頭
+    cyl(g, -hw + 0.075, h * 0.35, 0, 0.004, h * 0.24, M.chrome);                            // 針
+    box(g, -hw + 0.055, -hw + 0.095, 0.067, 0.073, -0.012, 0.03, M.chrome);                 // 押さえ
+    box(g, -hw + 0.03, -hw + 0.13, 0.065, 0.067, -z * 0.8, z * 0.8, M.steel);               // 針板
+    cyl(g, hw - 0.01, h * 0.75, 0, 0.035, 0.02, M.gray, 'x');                               // はずみ車
+    box(g, hw - 0.115, hw - 0.04, h * 0.7, h * 0.86, z, z + 0.004, M.dark);                 // 表示
+    for (let i = 0; i < 3; i++) cyl(g, -0.06 + i * 0.05, h * 0.78, z + 0.004, 0.012, 0.008, M.gray, 'z');
+    cyl(g, 0.02, h, 0, 0.014, 0.05, mat(0xb84a4a));                                         // 糸
+    return g;
+  },
+
+  /** パソコン（モニター・キーボード・マウス） */
+  pc(item) {
+    const { g, w, d, h } = frame(item);
+    const zm = -d / 2 + 0.1, mw = Math.min(0.56, w) / 2;
+    box(g, -mw, mw, 0.11, h, zm - 0.015, zm + 0.015, M.dark);
+    box(g, -mw + 0.01, mw - 0.01, 0.12, h - 0.01, zm + 0.015, zm + 0.017, M.glassBlack);
+    box(g, -0.02, 0.02, 0, 0.14, zm - 0.035, zm - 0.015, M.dark);
+    box(g, -0.11, 0.11, 0, 0.012, zm - 0.08, zm + 0.08, M.dark);
+    box(g, -0.2, 0.17, 0, 0.018, d / 2 - 0.16, d / 2 - 0.03, M.dark);
+    box(g, 0.21, 0.27, 0, 0.03, d / 2 - 0.15, d / 2 - 0.05, M.dark);
     return g;
   },
 

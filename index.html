@@ -342,6 +342,7 @@
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
     <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
     <div class="set" id="nextRow"><label><input type="checkbox" id="nextToggle"> 隣家を、下の距離に置く（仮定。外すと地図どおり）</label></div>
+    <div class="row"><label>屋根の高い側（仮） <select id="roofHigh" style="min-height:40px"><option value="s">南</option><option value="n">北</option><option value="e">東</option><option value="w">西</option></select></label></div>
     <div id="gapRow"><label>西 <select data-gap="gapW"><option value="0">地図どおり</option><option value="0.2">0.2 m</option><option value="0.3">0.3 m</option><option value="0.5">0.5 m</option><option value="0.6">0.6 m</option><option value="0.8">0.8 m</option><option value="1">1 m</option><option value="1.5">1.5 m</option><option value="2">2 m</option><option value="3">3 m</option><option value="4">4 m</option></select></label><label>東 <select data-gap="gapE"><option value="0">地図どおり</option><option value="0.2">0.2 m</option><option value="0.3">0.3 m</option><option value="0.5">0.5 m</option><option value="0.6">0.6 m</option><option value="0.8">0.8 m</option><option value="1">1 m</option><option value="1.5">1.5 m</option><option value="2">2 m</option><option value="3">3 m</option><option value="4">4 m</option></select></label><label>南 <select data-gap="gapS"><option value="0">地図どおり</option><option value="0.2">0.2 m</option><option value="0.3">0.3 m</option><option value="0.5">0.5 m</option><option value="0.6">0.6 m</option><option value="0.8">0.8 m</option><option value="1">1 m</option><option value="1.5">1.5 m</option><option value="2">2 m</option><option value="3">3 m</option><option value="4">4 m</option></select></label><label>南の高さ <select data-gap="southH"><option value="7.3">2階建て</option><option value="8.45">3階建て</option></select></label></div>
     <div id="peopleBox">
       <h4>人（大きさの目安）</h4>
@@ -405,6 +406,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.11.0"></script>
+<script type="module" src="js/app.js?v=0.12.0"></script>
 </body>
 </html>
