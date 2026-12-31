@@ -1,20 +1,21 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.17.0';
-import { createSky, horizonColor } from './sky.js?v=0.17.0';
-import { createFx } from './fx.js?v=0.17.0';
-import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.17.0';
-import { encode, decode, lookOf } from './share.js?v=0.17.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.17.0';
-import { createDay, dayU, installDay } from './day.js?v=0.17.0';
+import * as TEX from './tex.js?v=0.18.0';
+import { createSky, horizonColor } from './sky.js?v=0.18.0';
+import { createFx } from './fx.js?v=0.18.0';
+import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.18.0';
+import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.18.0';
+import { encode, decode, lookOf } from './share.js?v=0.18.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.18.0';
+import { createDay, dayU, installDay } from './day.js?v=0.18.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.17.0';
+} from './plan.js?v=0.18.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.17.0'), optional('./detail/furniture.js?v=0.17.0'), optional('./site.js?v=0.17.0'), optional('./detail/people.js?v=0.17.0'), optional('./detail/stuff.js?v=0.17.0'), optional('./detail/kit.js?v=0.17.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.18.0'), optional('./detail/furniture.js?v=0.18.0'), optional('./site.js?v=0.18.0'), optional('./detail/people.js?v=0.18.0'), optional('./detail/stuff.js?v=0.18.0'), optional('./detail/kit.js?v=0.18.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -53,7 +54,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorShape: 'FF', doorEach: {}, entShape: 'std', entColor: 'HC', doorTrim: false, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorShape: 'FF', doorEach: {}, entShape: 'std', entColor: 'HC', doorTrim: false, floorSk: 'std', floor1: 'same', floor2: 'same', floor3: 'same', floorStair: true, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -178,6 +179,7 @@ const MAT = {
   wall: std({ ...wallSet }),
   ceil: std({ ...wallSet, color: 0xfcfcfa }),
   wood: std(tx(TEX.flooring('#c8a379'))),
+  fl0: std({}), fl1: std({}), fl2: std({}),   // 各階の床。中身は applyFloor が入れる
   tile: std(tx(TEX.tiles('#a09f9a', 0.3))),
   bath: std(tx(TEX.tiles('#c9d0d4', 0.1, '#aeb6ba'))),
   ground: out(std(tx(TEX.concrete ? TEX.concrete('#9c9b96') : TEX.plain('#8d8d89', 22, 2, 1.2)))),
@@ -248,19 +250,34 @@ function doorPick(id) {
   return { q, shape: shapeOf(shapesOf(q?.code).includes(s) ? s : 'FF'), own: !!e };
 }
 function entPick() { const e = entOf(settings.entShape); return e && { e, q: lmove(e.colors.includes(settings.entColor) ? settings.entColor : e.colors[0]) }; }
+/** その階の床材。選んでいなければ null（デザインの型の床） */
+const floorPick = (L) => { const k = settings['floor' + (L + 1)]; return floorOf(k === 'same' ? settings.floorSk : k); };
+let stairNow = STYLES[0].stair;
+/** 選んだ床材を、各階の床と階段に入れる */
+function applyFloor() {
+  const keep = new Set([MAT.wood.map]);
+  for (const L of [0, 1, 2]) {
+    const q = floorPick(L), m = MAT['fl' + L], key = q ? q.key : 'std';
+    if (q ? m.userData.key !== key : m.map !== MAT.wood.map) Object.assign(m, q ? tx(TEX.flooring(q.color, q.look)) : { map: MAT.wood.map, normalMap: MAT.wood.normalMap, normalScale: MAT.wood.normalScale, roughnessMap: MAT.wood.roughnessMap, roughness: MAT.wood.roughness });
+    m.userData.key = key; m.needsUpdate = true; keep.add(m.map);
+  }
+  TEX.dropFlooring(keep);
+  const q = settings.floorStair && floorPick(1), c = q ? q.color : (STYLES.find((e) => e.id === settings.style) || STYLES[0]).stair;
+  if (stairNow !== c) { retex(MAT.stair, TEX.woodgrain(c)); stairNow = c; }
+}
 /** デザインの型を当てる。変わった所だけ作り直す */
 function applyStyle(id) {
   const st = STYLES.find((q) => q.id === id) || STYLES[0], now = styleNow, K = kitMod?.M;
   const tex = (key, m, make) => { if (now[key] !== st[key]) { retex(m, make(st[key])); now[key] = st[key]; } };
   const tint = (key, m) => { if (m && now[key] !== st[key]) { m.color.set(st[key]); now[key] = st[key]; } };
   tex('floor', MAT.wood, TEX.flooring); tex('ent', MAT.doorEnt, TEX.woodgrain);
-  tex('stair', MAT.stair, TEX.woodgrain); tex('rail', MAT.rail, TEX.woodgrain);
+  tex('rail', MAT.rail, TEX.woodgrain);
   tex('tile', MAT.tile, (c) => TEX.tiles(c, 0.3)); if (TEX.roofing) tex('roof', MAT.roof, TEX.roofing);
   tint('wall', MAT.wall); tint('ceil', MAT.ceil); tint('trim', MAT.trim); tint('frame', MAT.frame); tint('cab', MAT.cab);
   if (K) { K.cab.color.set(st.cab); K.fabricGray.color.set(st.fabric); [K.wood, K.woodMid, K.woodDark].forEach((m, i) => m.color.set(st.wood[i])); }
   const [kind, c] = st.siding;
   if (sidingC[kind] !== c) { retex(SIDING[kind], SIDING_TEX[kind](c)); sidingC[kind] = c; }
-  settings.siding = kind; settings.style = st.id; applyDoor();
+  settings.siding = kind; settings.style = st.id; applyDoor(); applyFloor();
 }
 const FACADES = ['#d9d4c8', '#c7c2b8', '#e6e3dc', '#b9b1a4', '#a7adb3', '#d6c9b4', '#8f8a84'].map((c) => out(std(tx(TEX.facade(c)))));
 const paintCache = new Map();
@@ -365,10 +382,12 @@ function buildSlab(s, i) {
   }
   // 床は「その面を床にする階」に属する（上の階の床＝下の階の天井は、下の階を見るときに隠す）
   curLv = s.top === 'attic' ? 3 : s.y1 > FL[2] - 0.01 ? 2 : s.y1 > FL[1] - 0.01 ? 1 : 0;
-  const top = MAT[s.top] || MAT.wood;
+  const top = s.top === 'wood' ? MAT['fl' + curLv] : MAT[s.top] || MAT.wood;
   const side = s.top === 'tile' ? MAT.tile : siding();
   const k = 0.001;   // 側面を 1mm 引っ込め、壁の面と同じ平面に重ならないようにする
-  const m = box(s.x0 + k, s.x1 - k, s.y0, s.y1, s.z0 + k, s.z1 - k, [side, side, top, MAT.ceil, side, side], { ud: { name: s.name, paintKey: s.key || 's' + i, faces: true, sidingFaces: s.top === 'tile' ? [] : [0, 1, 4, 5] }, collide: false });
+  // 同じ高さの床が隣にある辺は、引っ込めない（引っ込めると、継ぎ目に下の色が線になって見える）
+  const next = (ax, v) => (slabs.some((q) => q !== s && q.top === s.top && q.y1 === s.y1 && (ax === 'x' ? (q.x0 === v || q.x1 === v) && q.z0 < s.z1 && q.z1 > s.z0 : (q.z0 === v || q.z1 === v) && q.x0 < s.x1 && q.x1 > s.x0)) ? 0 : k);
+  const m = box(s.x0 + next('x', s.x0), s.x1 - next('x', s.x1), s.y0, s.y1, s.z0 + next('z', s.z0), s.z1 - next('z', s.z1), [side, side, top, MAT.ceil, side, side], { ud: { name: s.name, paintKey: s.key || 's' + i, faces: true, sidingFaces: s.top === 'tile' ? [] : [0, 1, 4, 5] }, collide: false });
   cur.col.push({ x0: s.x0, x1: s.x1, y0: s.y0, y1: s.y1, z0: s.z0, z1: s.z1, g: 'fix' });
   return m;
 }
@@ -932,7 +951,7 @@ function dayGeo() {
   const c3 = FL[2] + CH[2], V = VAULT, top = Math.max(...[V.x0, V.x1].flatMap((x) => [V.z0, V.z1].map((z) => roofY(x, z)))) + 0.13;
   const lid = (x0, x1, z0, z1, y0 = c3) => ({ x0, x1, z0, z1, y0, y1: top + 1 }), attic = [lid(-E, W + E, -E, V.z0 + E), lid(-E, W + E, V.z1 - E, D + E), lid(V.x1 - E, W + E, V.z0, V.z1), lid(-E, E, V.z0, V.z1)];
   for (let x = 0.125; x < V.x1 - E; x += 0.125) for (let z = 4.75; z < V.z1 - E; z += 0.125) attic.push(lid(x - 0.06, x + 0.06, z - 0.06, z + 0.06, roofY(x, z)));
-  return { W, D, E, top, out: roofY(W / 2, D / 2) + 0.25, slabs: slabs.filter((s) => !['ground', 'roof', 'attic'].includes(s.top)).concat(attic), walls: walls.map((w, wi) => {
+  return { W, D, E, FL, floorAlb: [0, 1, 2].map((L) => { const q = floorPick(L); return q ? floorAlb(q.color) : 0.3; }), top, out: roofY(W / 2, D / 2) + 0.25, slabs: slabs.filter((s) => !['ground', 'roof', 'attic'].includes(s.top)).concat(attic), walls: walls.map((w, wi) => {
     const fl = FL[w.L];
     const holes = effOps(wi).flatMap((op) => (op.kind === 'win' ? op.panes.map(([lo, hi]) => ({ a: op.a, b: op.b, y0: fl + lo, y1: fl + hi, glass: true }))
       : settings.doorsOpen && !(op.name || '').includes('玄関') ? [{ a: op.a, b: op.b, y0: fl + (op.sill || 0), y1: fl + (op.head || DOOR_H), glass: false }] : []));
@@ -943,7 +962,7 @@ function dayGeo() {
 function resetDay() { clearTimeout(dayTimer); dayTimer = setTimeout(makeDay, day ? 500 : 50); }
 function makeDay() {
   clearTimeout(dayTimer);
-  const key = JSON.stringify([edits, settings.doorsOpen, settings.around]);
+  const key = JSON.stringify([edits, settings.doorsOpen, settings.around, [0, 1, 2].map((L) => floorPick(L)?.color)]);
   if (key === dayKey) return;
   dayKey = key; if (day) day.dispose();
   const use = SITE && settings.around;
@@ -1170,7 +1189,7 @@ function moveStick(e) {
 }
 /** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
 function placeStick() {
-  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#shareBox'].map($).find((b) => !b.hidden);
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#floorBox', '#shareBox'].map($).find((b) => !b.hidden);
   document.body.classList.toggle('sheet-open', !!s);
   // 横持ちのスマホでは箱が右に出るので、丸は動かさない。縦持ちでは下の切り替えボタンのぶんも上げる
   const land = matchMedia('(orientation: landscape) and (max-height: 500px)').matches, phone = matchMedia('(max-width: 520px)').matches;
@@ -1569,7 +1588,7 @@ function showShared() {
   lines.forEach((l, i) => box.append(el('button', { class: 'shareItem', onclick: () => goWin(lines.at[i]) }, l)));
   $('#shareSum').textContent = `窓の変更 ${lines.length} か所${lines.length ? '（押すと、その窓の前へ）' : ''}・塗った色 ${n} か所`;
 }
-function openShared(on) { if (on) { setMode('walk'); openDoorC(false); showShared(); } $('#shareBox').hidden = !on; $('#sharedBtn').classList.toggle('on', on); $('#sharedBtn').setAttribute('aria-pressed', on); placeStick(); }
+function openShared(on) { if (on) { setMode('walk'); openDoorC(false); openFloor(false); showShared(); } $('#shareBox').hidden = !on; $('#sharedBtn').classList.toggle('on', on); $('#sharedBtn').setAttribute('aria-pressed', on); placeStick(); }
 function leaveShared() { try { sessionStorage.removeItem('hw.link'); } catch { /* 消せなくても、リンクを外せば元に戻る */ } history.replaceState(null, '', location.pathname + location.search); location.reload(); }
 $('#sharedBtn').addEventListener('click', () => openShared($('#shareBox').hidden));
 $('#shareClose').addEventListener('click', () => openShared(false));
@@ -1635,7 +1654,7 @@ function closeSheets() {
 }
 function setMode(m) {
   if (m !== 'walk' && !$('#shareBox').hidden) openShared(false);
-  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); }
+  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); }
   mode = m;
   closeSheets();
   measureA = null; if (!measures.length) $('#measureText').textContent = '測りたい2点を順にタップしてください';
@@ -1773,7 +1792,7 @@ function showSun() {
 }
 function openSun(on) {
   if (on === sunOpen) return;
-  if (on) { openMorn(false); openLoft(false); openKit(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
+  if (on) { openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
   sunOpen = on; sunMini = false; sunKey = '';
   $('#sunBox').hidden = !on; $('#sunBtn').classList.toggle('on', on); $('#sunBtn').setAttribute('aria-pressed', on);
   if (overhead) applyCut();   // 開いている間は壁を切らない（切ると、本当は壁で止まる光まで入る）
@@ -2059,7 +2078,7 @@ function showKit() {
 }
 function openKit(on) {
   if (on === kitOpen) return;
-  if (on) { openSun(false); openMorn(false); openLoft(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
+  if (on) { openSun(false); openMorn(false); openLoft(false); openDoorC(false); openFloor(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
   kitOpen = on; $('#kitBox').hidden = !on; $('#kitBtn').classList.toggle('on', on); $('#kitBtn').setAttribute('aria-pressed', on); placeStick();
 }
 /* ---------- ドアの色と形（室内: 永大産業 スキスム、玄関: LIXIL エルムーブ2 防火戸） ---------- */
@@ -2119,10 +2138,59 @@ function selDoor(id, go) {
   if (!go || !d) return;
   if (d === ENT) { tp((d.op.a + d.op.b) / 2, d.w.at - 1.75, groundAt((d.op.a + d.op.b) / 2, d.w.at - 1.75, 0), Math.PI, -0.12); updateHud(); } else { goWin([d.w, { ...d.op, panes: [[0.5, 1.7]] }]); updateHud(); }
 }
+/* ---------- 床材（IKUTA・朝日ウッドテック） ---------- */
+const WOODS = slabs.map((s, i) => ({ ...s, key: s.key || 's' + i })).filter((s) => s.top === 'wood').map((s) => ({ key: s.key, L: s.y1 > FL[2] - 0.01 ? 2 : s.y1 > FL[1] - 0.01 ? 1 : 0, m2: (Math.min(s.x1, W) - Math.max(s.x0, 0)) * (Math.min(s.z1, D) - Math.max(s.z0, 0)) }));
+let floorOpen = false, floorSel = 'all', floorP = 3;   // 選んでいる階（all か 1〜3）と、列の数
+function showFloor() {
+  const sel = $('#floorSel'), box = $('#floorRows'), all = floorSel === 'all', own = !all && settings['floor' + floorSel] !== 'same'; sel.textContent = ''; box.textContent = '';
+  sel.append(el('option', { value: 'all' }, '全部の階'), ...[1, 2, 3].map((n) => el('option', { value: n }, `${n}階${settings['floor' + n] !== 'same' ? '（個別）' : ''}`))); sel.value = floorSel;
+  const q = all ? floorOf(settings.floorSk) : floorPick(floorSel - 1), m2 = WOODS.filter((s) => all || s.L === floorSel - 1).reduce((a, s) => a + s.m2, 0), n = Math.ceil(m2 / 3.305);
+  if (q) floorP = q.p;
+  $('#floorName').textContent = q ? `${q.series.maker} ${q.series.name}　${q.name} ${q.p}P（${q.code}）` : '標準（デザインの型の床）';
+  $('#floorCost').textContent = q ? `${q.series.kind}。定価 ${yen(q.price)}/梱（約${yen(q.m2)}/㎡）。${all ? '3階ぶん' : floorSel + '階'} 約${Math.round(m2)}㎡ → ${n}梱 約${Math.round(n * q.price / 10000)}万円（税・端材・工事費は別）` : '';
+  for (const b of $$('#floorP button')) { const on = +b.dataset.fp === floorP; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.disabled = !!q && !q.both && !on; }
+  const chip = (key, name, c, on) => el('button', { 'data-fl': key, 'aria-label': name, 'aria-pressed': on, class: on ? 'on' : '', onclick: () => setFloor(key),
+    style: !c ? '' : `color:${new THREE.Color(c).getHSL({}).l < 0.3 ? '#fff' : '#222'};background:repeating-linear-gradient(0deg,${c} 0 11px,color-mix(in srgb,${c} 80%,#3a2a20) 11px 12px)` }, el('span', {}, name));
+  for (const S of FLOORS) {
+    const list = S.list.map((e) => floorOf(`${S.id}_${e[0]}_${floorP}`));
+    box.append(el('div', { class: 'floorHead' }, S.maker + ' ' + S.name), el('div', { class: 'kitSw floors' }, ...(S === FLOORS[0] ? [chip('std', '標準', '', !q)] : []), ...list.map((e) => chip(e.key, e.name + (e.p !== floorP ? `（${e.p}Pのみ）` : ''), e.color, q?.key === e.key))));
+  }
+  $('#floorStair').checked = settings.floorStair; $('#floorSame').hidden = !own;
+}
+function refreshFloor() {
+  const at = $$('#floorRows .kitSw').map((r) => r.scrollLeft), top = $('#floorRows').scrollTop;
+  saveSettings(); applyFloor(); showFloor(); resetDay(); shadowDirty = true; invalidate();
+  $$('#floorRows .kitSw').forEach((r, i) => { r.scrollLeft = at[i] || 0; }); $('#floorRows').scrollTop = top;
+}
+function setFloor(key) {
+  if (floorSel === 'all') settings.floorSk = key; else settings['floor' + floorSel] = key;
+  refreshFloor();
+  const n = WOODS.filter((s) => (floorSel === 'all' || s.L === floorSel - 1) && (paints[s.key + '|2'] || paints[s.key + '|*'])).length, m = floorSel === 'all' ? [1, 2, 3].filter((k) => settings['floor' + k] !== 'same') : [];
+  if (n) toast(`「色」で塗った床 ${n} か所は、その色のままです`, 3000); else if (m.length) toast(`個別に決めた ${m.join('・')}階は、そのままです`, 3000);
+}
+function openFloor(on) {
+  if (on === floorOpen) return;
+  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showFloor(); }
+  floorOpen = on; $('#floorBox').hidden = !on; placeStick();
+  if (on) showPicked();
+}
+/** 選んでいる床材が見える所まで、一覧を動かす */
+function showPicked() {
+  for (const b of $$('#floorRows .on')) { $('#floorRows').scrollTop = b.parentNode.offsetTop - 30; b.parentNode.scrollLeft = b.offsetLeft - b.parentNode.offsetLeft - 60; }
+}
+const FLOOR_AT = [[0.75, 4.85, -Math.PI / 2], [1.45, 6.6, 0.1], [2.02, 6.9, 0]];
+function lookFloor(L) { if (overhead) setOverhead(false); const [x, z, yaw] = FLOOR_AT[L]; tp(x, z, FL[L], yaw, innerWidth < 700 ? -0.95 : -0.62);   /* スマホは下半分が画面で隠れるので、より下を向く */ updateHud(); }
+$('#floorClose').addEventListener('click', () => openFloor(false));
+$('#floorSel').addEventListener('change', (e) => { floorSel = e.target.value === 'all' ? 'all' : +e.target.value; showFloor(); placeStick(); showPicked(); if (floorSel !== 'all') lookFloor(floorSel - 1); });
+for (const b of $$('#floorP button')) b.addEventListener('click', () => { floorP = +b.dataset.fp; const q = floorSel === 'all' ? floorOf(settings.floorSk) : floorPick(floorSel - 1); if (q) setFloor(`${q.series.id}_${q.id}_${floorP}`); else showFloor(); });
+$('#floorStair').addEventListener('change', (e) => { settings.floorStair = e.target.checked; refreshFloor(); });
+$('#floorSame').addEventListener('click', () => { settings['floor' + floorSel] = 'same'; refreshFloor(); });
+$('#floorHere').addEventListener('click', () => { const L = levelOf(player.feet); openFloor(true); if (player.feet < 0.3) lookFloor(L); });
+$('#floorGo').addEventListener('click', () => { floorSel = 'all'; lookFloor(1); openFloor(true); });
 let doorCOpen = false;
 function openDoorC(on) {
   if (on === doorCOpen) return;
-  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showDoorC(); }
+  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openFloor(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showDoorC(); }
   doorCOpen = on; $('#doorBox').hidden = !on; placeStick();
 }
 $('#doorClose').addEventListener('click', () => openDoorC(false));
@@ -2165,7 +2233,7 @@ function showLoft() {
 }
 function openLoft(on) {
   if (on === loftOpen) return;
-  if (on) { openSun(false); openMorn(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; if (!settings.furniture) { settings.furniture = true; furnGroup.visible = true; saveSettings(); showStuff(); showSettings(); } }
+  if (on) { openSun(false); openMorn(false); openDoorC(false); openFloor(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; if (!settings.furniture) { settings.furniture = true; furnGroup.visible = true; saveSettings(); showStuff(); showSettings(); } }
   else loftDown();
   loftOpen = on; $('#loftBox').hidden = !on; $('#loftBtn').classList.toggle('on', on); $('#loftBtn').setAttribute('aria-pressed', on);
   if (on) showLoft(); placeStick();
@@ -2216,7 +2284,7 @@ const mornClock = (t) => hhmm(settings.up1 + t / 3600);
 function openMorn(on) {
   if (on === !!morn) return;
   if (on) {
-    openSun(false); openLoft(false); openKit(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
+    openSun(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
     const st = { x: 2.6, z: -2.6, f: 0 };
     try {
       const m = { t: 0, play: false, mini: false, follow: 'a', lamp: false, hour: settings.hour, third: settings.third, sunT: -1, wall: 0 };
@@ -2556,7 +2624,7 @@ function updateHud() {
   if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen) showLux();
   drawMap();
   const r = canvas.getBoundingClientRect();
-  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#shareBox'].some((q) => !$(q).hidden);
+  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#floorBox', '#shareBox'].some((q) => !$(q).hidden);
   const hit = quiet ? null : pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
   if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
@@ -2568,7 +2636,7 @@ buildWalls();
 buildPeople();
 applyIndoor(staticGroup); applyIndoor(wallGroup);
 // 前に選んだデザインの型に戻す（外壁の種類は、あとから個別に変えた設定を優先する）
-applyDoor();
+applyDoor(); applyFloor();
 if (settings.style !== 'natural') { const sd = settings.siding; applyStyle(settings.style); settings.siding = sd; applyPaints(); }
 applyQuality();
 updateSun();
@@ -2579,7 +2647,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.17.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.18.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2638,6 +2706,7 @@ window.__hw = {
   }),
   ceil: (x, z, f) => { const r = new THREE.Raycaster(new THREE.Vector3(x, f + 2.1, z), new THREE.Vector3(0, 1, 0)); const h = r.intersectObjects(pickables, false)[0]; return h ? h.distance + 2.1 : null; },
   loft: () => ({ ...loftRoom(), h: settings.loftH, up: loftUp, open: loftOpen }),
+  floors: () => [0, 1, 2].map((L) => { const q = floorPick(L), m = MAT['fl' + L]; return { key: q ? q.key : 'std', used: staticGroup.children.some((o) => [].concat(o.material).includes(m) || o.children.some((c) => [].concat(c.material).includes(m))), map: m.map?.uuid }; }), stairC: () => stairNow, floorTex: () => TEX.flooringCount(),
   doorPick: (id) => { const p = doorPick(id); return { c: p.q?.code || 'std', s: p.shape.code, own: p.own }; }, ent: () => { const p = entPick(); return p && { s: p.e.code, c: p.q.code }; }, doorIds: () => ({ rooms: ROOMS.map((d) => d.id), ent: ENT.id }),
   doorSeen: (id) => { const o = pickables.find((m) => m.userData.paintKey === 'd' + id); return { parts: o.children.length, map: !!o.material.map, color: o.material.color.getHexString(), amt: doorAmt[id] || 0 }; },
   shareUrl, setMode, hits: (x, z, f) => blocked(x, z, f), sun: openSun, morn: openMorn, mornAt: (t) => { mornSeek(t); return morn.pos; }, mornRes: () => morn && { ...morn.res, all: Object.fromEntries(Object.entries(morn.all).map(([k, r]) => [k, { end: r.end, cross: r.cross, people: r.people.map(({ segs, ...p }) => p) }])), t: morn.t, play: morn.play, follow: morn.follow, lamp: morn.lamp },

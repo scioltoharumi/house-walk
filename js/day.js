@@ -61,7 +61,8 @@ export function createDay(geo, out) {
   const at = (i, j, k) => i + nx * (j + ny * k);
   const sol = new Uint8Array(N), tr = new Float32Array(N).fill(1);
   const cx = (i) => i * S, cy = (j) => j * S + H;      // 升目の中心。x・z は壁の中心線に合わせる
-  const glass = [];
+  const glass = [], fa = geo.floorAlb || [ALB[1], ALB[1], ALB[1]];   // 床は階ごと（選んだ床材の明るさ）
+  const FA = Float32Array.from({ length: ny }, (_, j) => fa[geo.FL ? geo.FL.reduce((n, f, l) => (cy(j) > f - 0.1 ? l : n), 0) : 0]);
   const range = (c, n, lo, hi) => { const r = []; for (let i = 0; i < n; i++) if (c(i) >= lo && c(i) <= hi) r.push(i); if (!r.length) { let b = 0; for (let i = 1; i < n; i++) if (Math.abs(c(i) - (lo + hi) / 2) < Math.abs(c(b) - (lo + hi) / 2)) b = i; r.push(b); } return r; };
   for (const s of geo.slabs) for (const i of range(cx, nx, s.x0, s.x1)) for (const j of range(cy, ny, s.y0, s.y1)) for (const k of range(cx, nz, s.z0, s.z1)) sol[at(i, j, k)] = 1;
   const cell = (w, l, j, s) => (w.dir === 'v' ? at(l, j, s) : at(s, j, l));
@@ -230,7 +231,7 @@ export function createDay(geo, out) {
         trace(cx(Math.round(x / S)), y, cx(Math.round(z / S)), -s.x, -s.y, -s.z, 1e8, true); if (R.kind !== 1) continue;
         const face = R.axis === 1 ? 1 : 0, sg = (R.axis === 0 ? s.x : R.axis === 1 ? s.y : s.z) > 0 ? 1 : -1;
         const key = [R.axis, sg, Math.round(R.x / 0.4), Math.round(R.y / 0.4), Math.round(R.z / 0.4)].join(), q = spots.get(key) || { f: 0, x: 0, y: 0, z: 0, ax: R.axis, sg };
-        const f = beam * n * g.t * S * S * ALB[face]; q.f += f; q.x += f * R.x; q.y += f * R.y; q.z += f * R.z; spots.set(key, q);
+        const f = beam * n * g.t * S * S * (face ? FA[Math.min(ny - 1, Math.max(0, Math.round((R.y - H) / S)))] : ALB[0]); q.f += f; q.x += f * R.x; q.y += f * R.y; q.z += f * R.z; spots.set(key, q);
       }
       for (const q of spots.values()) {
         const x = q.x / q.f + (q.ax === 0 ? q.sg * 0.02 : 0), y = q.y / q.f + (q.ax === 1 ? q.sg * 0.02 : 0), z = q.z / q.f + (q.ax === 2 ? q.sg * 0.02 : 0);
@@ -255,7 +256,7 @@ export function createDay(geo, out) {
         for (let r = 0, q = p * NR; r < NR; r++, q++) {
           const c = rays[q]; if (c < 0) continue;
           const v = (c >> 3) * 4, ax = c >> 1 & 3, sg = c & 1 ? -1 : 1, m0 = vox[v];   // 面の向きは、進んできた向きの逆
-          const e = Math.max(m0 + 2 * sg * vox[v + 1 + ax], 0.2 * m0) * (ax !== 1 ? ALB[0] : sg > 0 ? ALB[1] : ALB[2]), d = dirs[r];
+          const e = Math.max(m0 + 2 * sg * vox[v + 1 + ax], 0.2 * m0) * (ax !== 1 ? ALB[0] : sg > 0 ? FA[((c >> 3) / nx | 0) % ny] : ALB[2]), d = dirs[r];
           a0 += e; a1 += e * d[0]; a2 += e * d[1]; a3 += e * d[2];
         }
         const o = p * 4; M[o] = src[o] + a0 / NR; M[o + 1] = src[o + 1] + a1 / NR; M[o + 2] = src[o + 2] + a2 / NR; M[o + 3] = src[o + 3] + a3 / NR;
