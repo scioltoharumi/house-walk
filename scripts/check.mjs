@@ -568,6 +568,16 @@ try {
     await load();
     const s2 = await state();
     check("色: 再読み込み後も残る", keyCount(s2.paints) >= 1, `paints=${js(s2.paints)}`);
+    // キッチン
+    await tp(1.7, 5.6, 3.042, PI / 2); await waitFor('!document.querySelector("#kitBtn").hidden', 8000); await click("#kitBtn");
+    const kn = async () => Object.entries((await state()).paints);
+    const k0 = (await kn()).length; await click('[data-part="door"][data-v="wood:#a67c52"]'); const k1 = await kn();
+    await click('[data-part="top"][data-v="#2e2f31"]'); await click('[data-part="panel"][data-v="#5a5e62"]'); const k2 = await kn();
+    check("色: キッチンの扉・天板・壁を別々に変えられ、食器棚も揃う", k1.length === k0 + 3 && k2.length === k0 + 6, js([k0, k1, k2]));
+    await shot("11b-キッチンの色");
+    await click("#kitSame"); const k3 = await kn(); await click('[data-part="door"][data-v=""]'); const k4 = await kn();
+    check("色: 食器棚だけ標準に戻せる。扉も標準に戻せる", k3.length === k0 + 4 && k4.length === k0 + 2, js([k3.length, k4.length]));
+    await click("#kitClose");
   });
 
   // H. 窓
