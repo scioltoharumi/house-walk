@@ -2,7 +2,7 @@
 // build(item) が THREE.Group を返す（知らない kind は null）。
 // 座標の約束は kit.js の冒頭を参照（原点=占有範囲の中心の床、+z=正面、背面=-d/2）。
 // 寸法はすべて w（幅）, d（奥行）, h（高さ）から割り出し、占有範囲の外に出さない。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.16.0';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.17.0';
 
 // ---- 共通の小道具 ----------------------------------------------------------
 
