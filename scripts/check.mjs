@@ -568,6 +568,14 @@ try {
     await load();
     const s2 = await state();
     check("色: 再読み込み後も残る", keyCount(s2.paints) >= 1, `paints=${js(s2.paints)}`);
+    // ドア（スキスム）
+    await setMode("color"); await click("#doorHere");
+    check("色: ドアの色はスキスム 25 色と標準から選べる", await ev('!document.querySelector("#doorBox").hidden && document.querySelectorAll("#doorRows button").length === 26'));
+    const bad = []; for (const c of ["DB", "MB", "GH", "PH", "RA"]) { await click(`[data-sk="${c}"]`); const q = await ev("window.__hw.doorMat()"); if (q.code !== c || q.trim !== "f1efea") bad.push(q); }
+    await click("#doorTrim"); const dq = await ev("window.__hw.doorMat()");
+    check("色: 色を選ぶとドアに入り、枠も揃えられる", !bad.length && dq.map && dq.trimMap, js([bad, dq]));
+    await ev('window.__hw.style("mono")'); check("色: デザインを変えても、選んだドアの色は残る", (await ev("window.__hw.doorMat()")).code === "RA" && (await state()).settings.doorSk === "RA"); await ev('window.__hw.style("natural")');
+    await click('[data-sk="std"]'); check("色: 標準に戻せる", (await ev("window.__hw.doorMat()")).now === "wood#c9ae8c"); await click("#doorClose");
     // キッチン
     await tp(1.7, 5.6, 3.042, PI / 2); await waitFor('!document.querySelector("#kitBtn").hidden', 8000); await click("#kitBtn");
     const kn = async () => Object.entries((await state()).paints);

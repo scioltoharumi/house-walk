@@ -1,7 +1,7 @@
 // 窓・色・部屋の設定を、リンク1本で渡すための変換。内容は # の後ろに入るので、サーバーには送られない。
 // リンクは誰でも作れるので、読むときは形の合うものだけを通す。
 const LOOK = {
-  style: 's', siding: 's', roofHigh: 's', loftH: 'n', kitSame: 'b', around: 'b', sameNext: 'b', gapW: 'n', gapE: 'n', gapS: 'n', southH: 'n', furniture: 'b', stuff: 'b',
+  style: 's', siding: 's', roofHigh: 's', loftH: 'n', kitSame: 'b', doorSk: 's', doorTrim: 'b', around: 'b', sameNext: 'b', gapW: 'n', gapE: 'n', gapS: 'n', southH: 'n', furniture: 'b', stuff: 'b',
 };
 const TYPE = { s: (v) => typeof v === 'string' && /^\w{1,16}$/.test(v), n: (v) => typeof v === 'number' && isFinite(v), b: (v) => typeof v === 'boolean' };
 const r3 = (v) => Math.round(v * 1000) / 1000;
