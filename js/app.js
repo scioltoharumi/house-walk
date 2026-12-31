@@ -1,18 +1,19 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.14.0';
-import { createSky, horizonColor } from './sky.js?v=0.14.0';
-import { createFx } from './fx.js?v=0.14.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.14.0';
-import { createDay, dayU, installDay } from './day.js?v=0.14.0';
+import * as TEX from './tex.js?v=0.15.0';
+import { createSky, horizonColor } from './sky.js?v=0.15.0';
+import { createFx } from './fx.js?v=0.15.0';
+import { encode, decode, lookOf } from './share.js?v=0.15.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.15.0';
+import { createDay, dayU, installDay } from './day.js?v=0.15.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.14.0';
+} from './plan.js?v=0.15.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.14.0'), optional('./detail/furniture.js?v=0.14.0'), optional('./site.js?v=0.14.0'), optional('./detail/people.js?v=0.14.0'), optional('./detail/stuff.js?v=0.14.0'), optional('./detail/kit.js?v=0.14.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.15.0'), optional('./detail/furniture.js?v=0.15.0'), optional('./site.js?v=0.15.0'), optional('./detail/people.js?v=0.15.0'), optional('./detail/stuff.js?v=0.15.0'), optional('./detail/kit.js?v=0.15.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -28,10 +29,22 @@ const fmt = (n) => n.toLocaleString('ja-JP');
 const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
 let storeWarned = false;
+/* 共有されたリンク（#s=…）で開いたとき。窓・色・設定は、この画面だけの置き場所（sessionStorage）で扱い、見る人が自分で保存した内容には触れない */
+const LINK = /^#s=([\w-]+)$/.exec(location.hash)?.[1], shared = LINK ? decode(LINK, PLAN_ID, walls) : null;
+const OWN = ['settings', 'edits', 'paints.' + PLAN_ID];
+const boxOf = (k) => (shared && OWN.includes(k) ? sessionStorage : localStorage);
+if (shared) try {
+  if (sessionStorage.getItem('hw.link') !== LINK) {
+    let mine = {}; try { mine = JSON.parse(localStorage.getItem('hw.settings')) || {}; } catch { /* 無ければ初期値 */ }
+    sessionStorage.setItem('hw.settings', JSON.stringify({ gapFix: 2, ...mine, ...shared.look }));
+    sessionStorage.setItem('hw.edits', JSON.stringify(shared.edits)); sessionStorage.setItem('hw.paints.' + PLAN_ID, JSON.stringify(shared.paints));
+    sessionStorage.setItem('hw.link', LINK);
+  }
+} catch { /* 保存できない端末では、下の get が読めず初期値になる */ }
 const store = {
-  get(k, d) { try { const v = localStorage.getItem('hw.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  get(k, d) { try { const v = boxOf(k).getItem('hw.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) {
-    try { localStorage.setItem('hw.' + k, JSON.stringify(v)); }
+    try { boxOf(k).setItem('hw.' + k, JSON.stringify(v)); }
     catch { if (!storeWarned) { storeWarned = true; setTimeout(() => toast('この端末には保存できません。閉じると消えます', 4000), 0); } }
   },
 };
@@ -1109,7 +1122,7 @@ function moveStick(e) {
 }
 /** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
 function placeStick() {
-  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox'].map($).find((b) => !b.hidden);
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#shareBox'].map($).find((b) => !b.hidden);
   document.body.classList.toggle('sheet-open', !!s);
   // 横持ちのスマホでは箱が右に出るので、丸は動かさない。縦持ちでは下の切り替えボタンのぶんも上げる
   const land = matchMedia('(orientation: landscape) and (max-height: 500px)').matches, phone = matchMedia('(max-width: 520px)').matches;
@@ -1446,7 +1459,7 @@ $('#winRevert').addEventListener('click', () => {
 $('#winResetAll').addEventListener('click', (e) => twice(e.currentTarget, () => { edits = { plan: PLAN_ID, win: {}, added: [] }; saveEdits(); selWin = null; $('#winBox').hidden = true; buildWalls(); renderWinList(); placeStick(); }));
 
 function winChangeLines() {
-  const lines = [], ids = [];   // ids: 消した窓の id（一覧に「図面に戻す」を出す）
+  const lines = [], ids = [], at = [];   // ids: 消した窓の id（一覧に「図面に戻す」を出す）。at: 壁と位置（見に行くとき使う）
   const desc = (w, o) => {
     const from = w.dir === 'v' ? '北端' : '西端';
     const ps = [...o.panes].sort((p, q) => p[0] - q[0]).map((p) => `床から ${fmt(mm(p[0]))}〜${fmt(mm(p[1]))}mm`).join(' と ');
@@ -1455,12 +1468,12 @@ function winChangeLines() {
   walls.forEach((w, wi) => {
     (w.ops || []).forEach((op, oi) => {
       const id = `w${wi}o${oi}`, e = edits.win[id]; if (!e || op.kind !== 'win') return;
-      ids.push(e.del ? id : null);
+      ids.push(e.del ? id : null); at.push([w, e.del ? op : e]);
       lines.push(e.del ? `【削除】${op.name}（${w.name}）` : `【変更】${op.name}（${w.name}）：${desc(w, e)}。図面は ${desc(w, op)}`);
     });
-    edits.added.filter((a) => a.wall === wi).forEach((a) => { lines.push(`【追加】${w.name}：${desc(w, a)}`); ids.push(null); });
+    edits.added.filter((a) => a.wall === wi).forEach((a) => { lines.push(`【追加】${w.name}：${desc(w, a)}`); ids.push(null); at.push([w, a]); });
   });
-  lines.ids = ids;
+  lines.ids = ids; lines.at = at;
   return lines;
 }
 function renderWinList() {
@@ -1480,6 +1493,56 @@ function renderWinList() {
   box.append(ul);
 }
 
+/* ---------- 共有 ---------- */
+const shareUrl = () => location.origin + location.pathname + '#s=' + encode({ plan: PLAN_ID, edits, paints, settings });
+async function shareLink() {
+  if (!$('#winBox').hidden) saveEdits();
+  const url = shareUrl();
+  if (touch && navigator.share) { try { await navigator.share({ title: '家の3D下見', url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  copyText(url, 'リンクをコピーしました。送った相手の画面で、いまの窓と色が見えます');
+}
+for (const id of ['#winShare', '#shareBtn']) $(id).addEventListener('click', shareLink);
+/** 変わった窓の正面へ行く */
+function goWin([w, o]) {
+  const c = (o.a + o.b) / 2, v = w.dir === 'v', fl = FL[w.L], sgn = w.at < (v ? W : D) / 2 ? 1 : -1;
+  for (const s of w.ext ? [sgn] : [sgn, -sgn]) {
+    let best = null;
+    for (let d = 0.4; d < 2.4; d += 0.1) { const x = v ? w.at + s * d : c, z = v ? c : w.at + s * d; if (blocked(x, z, fl) || !Number.isFinite(groundAt(x, z, fl))) { if (best) break; } else best = [x, z]; }
+    if (!best) continue;
+    if (overhead) setOverhead(false);
+    const y = (o.panes[0][0] + o.panes[o.panes.length - 1][1]) / 2, far = Math.abs((v ? best[0] : best[1]) - w.at);
+    tp(best[0], best[1], groundAt(best[0], best[1], fl), v ? (s > 0 ? Math.PI / 2 : -Math.PI / 2) : (s > 0 ? 0 : Math.PI), Math.atan2(y - eyeH(), far) * 0.6);
+    return;
+  }
+  toast('この窓の前には立てません。「上から」で見てください');
+}
+function showShared() {
+  const lines = winChangeLines(), n = Object.keys(paints).length, box = $('#shareList'); box.textContent = '';
+  lines.forEach((l, i) => box.append(el('button', { class: 'shareItem', onclick: () => goWin(lines.at[i]) }, l)));
+  $('#shareSum').textContent = `窓の変更 ${lines.length} か所${lines.length ? '（押すと、その窓の前へ）' : ''}・塗った色 ${n} か所`;
+}
+function openShared(on) { if (on) { setMode('walk'); showShared(); } $('#shareBox').hidden = !on; $('#sharedBtn').classList.toggle('on', on); $('#sharedBtn').setAttribute('aria-pressed', on); placeStick(); }
+function leaveShared() { try { sessionStorage.removeItem('hw.link'); } catch { /* 消せなくても、リンクを外せば元に戻る */ } history.replaceState(null, '', location.pathname + location.search); location.reload(); }
+$('#sharedBtn').addEventListener('click', () => openShared($('#shareBox').hidden));
+$('#shareClose').addEventListener('click', () => openShared(false));
+$('#shareLeave').addEventListener('click', leaveShared);
+$('#shareKeep').addEventListener('click', (e) => {
+  const go = () => {
+    try {
+      let mine = {}; try { mine = JSON.parse(localStorage.getItem('hw.settings')) || {}; } catch { /* 無ければ初期値 */ }
+      localStorage.setItem('hw.settings', JSON.stringify({ gapFix: 2, ...mine, ...lookOf(settings) }));
+      localStorage.setItem('hw.edits', JSON.stringify(edits)); localStorage.setItem('hw.paints.' + PLAN_ID, JSON.stringify(paints));
+    } catch { toast('この端末には保存できません', 3000); return; }
+    leaveShared();
+  };
+  // 自分の変更があるときは上書きになるので、もう一度押してもらう
+  let own = false; try { const q = JSON.parse(localStorage.getItem('hw.edits') || 'null'), c = JSON.parse(localStorage.getItem('hw.paints.' + PLAN_ID) || '{}'); own = !!q && (q.added.length + Object.keys(q.win).length > 0) || Object.keys(c).length > 0; } catch { /* 読めない保存は無いのと同じ */ }
+  if (!own) { go(); return; }
+  if (!e.currentTarget.dataset.armed) toast('この端末の窓と色は、共有された内容で上書きされます', 3000);
+  twice(e.currentTarget, go);
+});
+addEventListener('hashchange', () => { if (location.hash.startsWith('#s=')) location.reload(); });
+
 /* ---------- 書き出し ---------- */
 function exportText() {
   const d = new Date(), pad = (n) => String(n).padStart(2, '0');
@@ -1493,14 +1556,14 @@ function exportText() {
 function checksText() {
   return checks.map((c) => `■ ${c.title}\n` + c.items.map((s, i) => `${i + 1}. ${s}`).join('\n')).join('\n\n');
 }
-async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); toast('コピーしました'); }
+async function copyText(text, done = 'コピーしました') {
+  try { await navigator.clipboard.writeText(text); toast(done, 3500); }
   catch {
     const ta = el('textarea'); ta.value = text; document.body.append(ta); ta.select();
     let ok = false;
     try { ok = document.execCommand('copy'); } catch { /* 下で知らせる */ }
     ta.remove();
-    toast(ok ? 'コピーしました' : 'コピーできませんでした。「テキストで保存」を使ってください', 3500);
+    toast(ok ? done : 'コピーできませんでした。「テキストで保存」を使ってください', 3500);
   }
 }
 $('#exportCopy').addEventListener('click', () => copyText(exportText()));
@@ -1523,6 +1586,7 @@ function closeSheets() {
   if (!$('#winBox').hidden) closeWin();
 }
 function setMode(m) {
+  if (m !== 'walk' && !$('#shareBox').hidden) openShared(false);
   if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); }
   mode = m;
   closeSheets();
@@ -2373,7 +2437,7 @@ function updateHud() {
   if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen) showLux();
   drawMap();
   const r = canvas.getBoundingClientRect();
-  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox'].some((q) => !$(q).hidden);
+  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#shareBox'].some((q) => !$(q).hidden);
   const hit = quiet ? null : pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
   if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
@@ -2395,7 +2459,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.14.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.15.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2422,6 +2486,7 @@ $('#introOk').addEventListener('click', () => { $('#intro').hidden = true; store
 $('#introAgain').addEventListener('click', () => { $('#panel').hidden = true; showIntro(); });
 // 自動の検査（ブラウザを機械で動かすとき）では案内を出さない
 if (!store.get('intro', 0) && !navigator.webdriver) showIntro();
+$('#sharedBtn').hidden = !shared; if (shared) openShared(true); else if (LINK || location.hash.startsWith('#s=')) toast('このリンクは読めませんでした。もう一度送ってもらってください', 5000);
 else toast(touch ? '左下の丸で歩く・画面をなぞって見回す' : 'W A S D キーで歩く・ドラッグで見回す', 4000);
 requestAnimationFrame(frame);
 
@@ -2453,7 +2518,7 @@ window.__hw = {
   }),
   ceil: (x, z, f) => { const r = new THREE.Raycaster(new THREE.Vector3(x, f + 2.1, z), new THREE.Vector3(0, 1, 0)); const h = r.intersectObjects(pickables, false)[0]; return h ? h.distance + 2.1 : null; },
   loft: () => ({ ...loftRoom(), h: settings.loftH, up: loftUp, open: loftOpen }),
-  setMode, hits: (x, z, f) => blocked(x, z, f), sun: openSun, morn: openMorn, mornAt: (t) => { mornSeek(t); return morn.pos; }, mornRes: () => morn && { ...morn.res, all: Object.fromEntries(Object.entries(morn.all).map(([k, r]) => [k, { end: r.end, cross: r.cross, people: r.people.map(({ segs, ...p }) => p) }])), t: morn.t, play: morn.play, follow: morn.follow, lamp: morn.lamp },
+  shareUrl, setMode, hits: (x, z, f) => blocked(x, z, f), sun: openSun, morn: openMorn, mornAt: (t) => { mornSeek(t); return morn.pos; }, mornRes: () => morn && { ...morn.res, all: Object.fromEntries(Object.entries(morn.all).map(([k, r]) => [k, { end: r.end, cross: r.cross, people: r.people.map(({ segs, ...p }) => p) }])), t: morn.t, play: morn.play, follow: morn.follow, lamp: morn.lamp },
   sunAt: (s, h) => { const q = sunAt(s, h); return { alt: q.alt / RAD, bearing: q.bearing, ...sunTimes(s) }; }, lit: litTimes, neighbours: () => (SITE ? SITE.buildings.filter((b) => /想定/.test(b.name || '')).map((b) => ({ name: b.name, bb: b.bb, h: b.h })) : []),
   over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
   set(k, v) { settings[k] = v; saveSettings(); showSettings(); if (k === 'third') { showThird(); syncCamera(true); } if (k === 'stuff' || k === 'furniture') { furnGroup.visible = settings.furniture; showStuff(); } if (k === 'quality') applyQuality(); if (k === 'panini' || k === 'fov') resize(); if (k === 'siding') applyPaints(); if (k === 'around') siteGroup.visible = v; if (k === 'cut') applyCut(); if (k === 'people' || k === 'adultH') buildPeople(); updateSun(); },

@@ -609,6 +609,32 @@ try {
     await ev(`(() => { const b = document.querySelector("#winClose"); if (b) b.click(); return true; })()`);
   });
 
+  // 共有リンク
+  section("共有", ["share"], async () => {
+    await fresh({ loftH: 1.5, height: 150 });
+    await ev(`(() => { const p = "plan-20261223-a"; localStorage.setItem("hw.edits", JSON.stringify({ plan: p, win: { w14o0: { a: 3.5, b: 4.7, panes: [[0.5, 1.9]] }, w15o1: { del: true } }, added: [{ id: "n1", wall: 14, a: 1, b: 1.8, panes: [[1, 1.8]], name: "追加した窓" }] })); localStorage.setItem("hw.paints." + p, JSON.stringify({ "f4|*": "wood:#a67c52" })); return true; })()`);
+    await load();
+    const url = await ev("window.__hw.shareUrl()"), want = (await state()).winEdits;
+    check("共有: 変更した窓3か所が入ったリンクができる", keyCount(want) === 3 && url.includes("#s="), `${url.length} 文字`);
+    // 受け取る人（自分の窓を1か所変えてある）
+    const own = JSON.stringify({ plan: "plan-20261223-a", win: { w14o0: { a: 3, b: 4, panes: [[1, 2]] } }, added: [] });
+    const open = async (u) => { await cdp.send("Page.navigate", { url: "about:blank" }); await sleep(100); await cdp.send("Page.navigate", { url: u }); if (!(await waitFor("!!(window.__hw && window.__hw.ready === true)", READY_MS))) throw new Error("開けません"); await sleep(150); };
+    await ev(`(localStorage.clear(), localStorage.setItem("hw.edits", ${js(own)}), true)`);
+    await open(url);
+    const s = await state();
+    check("共有: 開いた人の画面に同じ窓・色・高さが出て、身長は変えない", js(s.winEdits.w14o0) === js(want.w14o0) && s.winEdits.w15o1.del === true && !!s.winEdits.n1 && s.paints["f4|*"] === "wood:#a67c52" && s.settings.loftH === 1.5 && s.height === 170, js([s.winEdits, s.paints, s.settings.loftH, s.height]));
+    check("共有: 変更の一覧が出る", await ev('!document.querySelector("#shareBox").hidden && document.querySelectorAll("#shareList button").length === 3'));
+    await shot("13b-共有された案");
+    await ev('document.querySelector("#shareList button").click()'); check("共有: 一覧を押すと窓の部屋へ移る", (await room()).startsWith("LDK"), await room());
+    await ev('window.__hw.set("loftH", 2.0)');
+    check("共有: 見ている人が保存していた窓は変わらない", (await ev('localStorage.getItem("hw.edits")')) === own && (await ev('localStorage.getItem("hw.settings")')) === null);
+    await ev('document.querySelector("#shareLeave").click()'); await sleep(500); await waitFor("!!(window.__hw && window.__hw.ready === true)", READY_MS);
+    const b = await state(); check("共有: 自分の表示に戻せる", keyCount(b.winEdits) === 1 && b.winEdits.w14o0.a === 3 && !(await ev("location.hash")), js(b.winEdits));
+    await open(url); await click("#shareKeep"); await click("#shareKeep"); await sleep(500); await waitFor("!!(window.__hw && window.__hw.ready === true)", READY_MS);
+    const k = await state(); check("共有: 取り込むと、この端末に残る", keyCount(k.winEdits) === 3 && k.settings.loftH === 1.5 && !(await ev("location.hash")), js([k.winEdits, k.settings.loftH]));
+    await open(PAGE + "#s=abc"); check("共有: 壊れたリンクでも普通に開く", keyCount((await state()).winEdits) === 3 && (await ev('document.querySelector("#shareBox").hidden')));
+  });
+
   // I. 俯瞰（上から見る）と、大きさの目安の人
   section("俯瞰", ["o", "上から", "overhead", "人"], async () => {
     await fresh();
