@@ -1,20 +1,20 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.16.0';
-import { createSky, horizonColor } from './sky.js?v=0.16.0';
-import { createFx } from './fx.js?v=0.16.0';
-import { SKISM, skism } from './skism.js?v=0.16.0';
-import { encode, decode, lookOf } from './share.js?v=0.16.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.16.0';
-import { createDay, dayU, installDay } from './day.js?v=0.16.0';
+import * as TEX from './tex.js?v=0.17.0';
+import { createSky, horizonColor } from './sky.js?v=0.17.0';
+import { createFx } from './fx.js?v=0.17.0';
+import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.17.0';
+import { encode, decode, lookOf } from './share.js?v=0.17.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.17.0';
+import { createDay, dayU, installDay } from './day.js?v=0.17.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.16.0';
+} from './plan.js?v=0.17.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.16.0'), optional('./detail/furniture.js?v=0.16.0'), optional('./site.js?v=0.16.0'), optional('./detail/people.js?v=0.16.0'), optional('./detail/stuff.js?v=0.16.0'), optional('./detail/kit.js?v=0.16.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.17.0'), optional('./detail/furniture.js?v=0.17.0'), optional('./site.js?v=0.17.0'), optional('./detail/people.js?v=0.17.0'), optional('./detail/stuff.js?v=0.17.0'), optional('./detail/kit.js?v=0.17.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -53,10 +53,12 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorTrim: false, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorShape: 'FF', doorEach: {}, entShape: 'std', entColor: 'HC', doorTrim: false, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
+if (!settings.doorEach || typeof settings.doorEach !== 'object') settings.doorEach = {};
+for (const [k, e] of Object.entries(settings.doorEach)) if (!e || typeof e.c !== 'string' || typeof e.s !== 'string') delete settings.doorEach[k];
 // 前の版の初期値のまま保存された端末を、いまの想定に合わせる（1回だけ）。北は道路なので、隣家は置かない
 if (settings.gapFix !== 2) {
   if (+settings.gapN && !settings.gapS) settings.gapS = 1;
@@ -189,6 +191,8 @@ const MAT = {
   door: std(tx(TEX.woodgrain('#c9ae8c'))),
   doorEnt: out(std(tx(TEX.woodgrain('#5a4636')))),
   doorSound: std({ color: 0xe9e7e2, roughness: 0.6 }),
+  dGroove: std({ color: 0x000000, roughness: 0.9, transparent: true, opacity: 0.45, depthWrite: false }), dBlack: std({ color: 0x1b1c1e, roughness: 0.45 }), dWhite: std({ color: 0xf6f2e8, roughness: 0.5 }),
+  dGlass: std({ color: 0xdfe9ee, roughness: 0.22 }),   // ドアのガラス（くもり）
   doorBath: std({ color: 0xf1f3f4, roughness: 0.4 }),   // 浴室のドアはユニットバスの部材（白い樹脂）
   trim: std({ color: 0xf1efea, roughness: 0.6 }),
   doorTrim: std({ color: 0xf1efea, roughness: 0.6, side: THREE.DoubleSide, shadowSide: THREE.FrontSide }),   // 両面を描く：角のごく細い隙間から、後ろの壁の白が透けないように
@@ -218,19 +222,32 @@ function retex(m, set) {
   Object.assign(m, tx(set)); m.needsUpdate = true;
   for (const t of old) if (t && ![m.map, m.normalMap, m.roughnessMap, m.metalnessMap].includes(t)) t.dispose();
 }
-/** 室内ドアの色を材料に入れる。スキスムの色を選んでいればその色柄、無ければデザインの型の色 */
-let doorNow = 'wood' + STYLES[0].door, trimNow = '';
+/** 色を選んでいないドアの材料を、デザインの型の色にする */
+let doorNow = STYLES[0].door;
 function applyDoor() {
-  const st = STYLES.find((q) => q.id === settings.style) || STYLES[0], sk = skism(settings.doorSk), kind = sk ? sk.kind : 'wood', c = sk ? sk.color : st.door;
-  const put = (m, flat) => {
-    if (flat || kind === 'gloss' || kind === 'solid') { retex(m, { map: null, normalMap: null, roughnessMap: null, metalnessMap: null }); m.color.set(flat || c); m.roughness = flat ? 0.6 : kind === 'gloss' ? 0.12 : 0.5; return; }
-    for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) if (m[k]) { m[k].dispose(); m[k] = null; }
-    m.color.set('#ffffff'); m.roughness = 1; retex(m, kind === 'matte' ? TEX.plain(c, 8, 2, 0.6) : TEX.woodgrain(c));
-  };
-  if (doorNow !== kind + c) { put(MAT.door); doorNow = kind + c; }
-  const t = sk && settings.doorTrim ? kind + c : 'flat' + st.trim;
-  if (trimNow !== t) { put(MAT.doorTrim, sk && settings.doorTrim ? null : st.trim); trimNow = t; }
+  const st = STYLES.find((q) => q.id === settings.style) || STYLES[0];
+  if (doorNow !== st.door) { retex(MAT.door, TEX.woodgrain(st.door)); doorNow = st.door; }
+  MAT.doorTrim.color.set(st.trim);
 }
+const doorMats = new Map();
+/** 選んだ色（skism・lmove の戻り値）の材料。frame: 枠に使う（両面を描く） */
+function doorMat(q, frame) {
+  const k = q.series + q.code + (frame ? 'f' : '');
+  if (!doorMats.has(k)) {
+    const m = q.kind === 'wood' ? std(tx(TEX.woodgrain(q.color))) : q.kind === 'matte' ? std(tx(TEX.plain(q.color, 8, 2, 0.6)))
+      : std({ color: new THREE.Color(q.color), roughness: { gloss: 0.12, metal: 0.38, solid: 0.5 }[q.kind], metalness: q.kind === 'metal' ? 0.6 : 0 });
+    if (frame) { m.side = THREE.DoubleSide; m.shadowSide = THREE.FrontSide; }
+    if (q.series === 'L') out(m); else m.envMapIntensity = LIGHT.indoor;
+    doorMats.set(k, m);
+  }
+  return doorMats.get(k);
+}
+/** そのドアの色と形。1枚ずつの指定が無ければ、全部のドアの指定に従う。その色に無い形は、飾りなしにする */
+function doorPick(id) {
+  const e = settings.doorEach[id], q = skism(e ? e.c : settings.doorSk), s = e ? e.s : settings.doorShape;
+  return { q, shape: shapeOf(shapesOf(q?.code).includes(s) ? s : 'FF'), own: !!e };
+}
+function entPick() { const e = entOf(settings.entShape); return e && { e, q: lmove(e.colors.includes(settings.entColor) ? settings.entColor : e.colors[0]) }; }
 /** デザインの型を当てる。変わった所だけ作り直す */
 function applyStyle(id) {
   const st = STYLES.find((q) => q.id === id) || STYLES[0], now = styleNow, K = kitMod?.M;
@@ -494,11 +511,12 @@ function buildDoor(w, wi, op, base, top, piece, P, vTop) {
   const y0 = fl + sill, hgt = Math.min(head - sill - 0.01, vTop - fl - sill), width = op.b - op.a;
   const nm = op.name || 'ドア';
   const ent = nm.includes('玄関'), snd = nm.includes('防音'), pet = nm.includes('ペット');
-  const lm = ent ? MAT.doorEnt : snd ? MAT.doorSound : nm.includes('浴室') ? MAT.doorBath : MAT.door, th = snd ? 0.05 : 0.036;
+  const room = !ent && !snd && !nm.includes('浴室'), pk = room && doorPick(op.id), ep = ent && entPick(), look = pk ? pk.shape : ep ? ep.e : null;
+  const lm = ep ? doorMat(ep.q) : pk && pk.q ? doorMat(pk.q) : ent ? MAT.doorEnt : snd ? MAT.doorSound : room ? MAT.door : MAT.doorBath, th = snd ? 0.05 : 0.036;
   const ud = { name: nm, paintKey: 'd' + op.id };
   // 枠（左右と上）
   const fo = { half: E + 0.01, ud: { name: nm + 'の枠' }, collide: false };
-  const fm = lm === MAT.door ? MAT.doorTrim : MAT.trim;
+  const fm = ep ? doorMat(ep.e.frame ? lmove(ep.e.frame) : ep.q, true) : room ? (pk.q && settings.doorTrim ? doorMat(pk.q, true) : MAT.doorTrim) : MAT.trim;
   P(op.a - 0.022, op.a, y0, y0 + hgt + 0.022, fm, fo); P(op.b, op.b + 0.022, y0, y0 + hgt + 0.022, fm, fo);
   P(op.a, op.b, y0 + hgt, y0 + hgt + 0.022, fm, fo);
   const d = { id: op.id, L: w.L, parts: [], cx: w.dir === 'v' ? w.at : (op.a + op.b) / 2, cz: w.dir === 'v' ? (op.a + op.b) / 2 : w.at };
@@ -507,16 +525,21 @@ function buildDoor(w, wi, op, base, top, piece, P, vTop) {
   /** 扉1枚（幅 lw）。原点は丁番の下端、+x が扉の先 */
   const makeLeaf = (lw) => {
     const geo = new THREE.BoxGeometry(lw, hgt, th); worldUV(geo, 0, 0, 0);
+    if (look?.across) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getY(i), uv.getX(i)); }   // 木目が横向きの形
     const m = new THREE.Mesh(geo, lm);
     m.position.set(lw / 2, hgt / 2, 0);
     Object.assign(m.userData, ud, { def: lm });
     m.castShadow = true; m.receiveShadow = true;
     cur.pick.push(m);
+    if (look?.parts.length) for (const [key, g] of faceParts(look.parts, lw, hgt, th)) {
+      const c = new THREE.Mesh(g, key === 'door' ? lm : MAT[{ groove: 'dGroove', black: 'dBlack', glass: 'dGlass', steel: 'handle', white: 'dWhite' }[key]]);
+      c.userData.follow = key === 'door'; c.receiveShadow = true; m.add(c);
+    }
     const hy = clamp(1.0 - sill, 0.2, hgt - 0.1) - hgt / 2;
-    if (ent) { for (const s of [1, -1]) part(m, 0.03, Math.min(1.2, hgt * 0.6), 0.03, lw / 2 - 0.09, 0, s * (th / 2 + 0.03), MAT.handle); }
-    else if (op.type === 'slide') { for (const s of [1, -1]) part(m, 0.03, 0.16, 0.006, -lw / 2 + 0.06, hy, s * (th / 2 + 0.002), MAT.dark); }
+    if (ent) { for (const s of [1, -1]) part(m, 0.03, ep ? 0.56 : Math.min(1.2, hgt * 0.6), 0.03, lw / 2 - (ep ? 0.05 : 0.09), 0, s * (th / 2 + 0.03), ep && ep.e.code !== 'L18' ? MAT.dBlack : MAT.handle); }
+    else if (op.type === 'slide') { for (const s of [1, -1]) part(m, 0.03, 0.16, 0.006, lw / 2 - 0.05, hy, s * (th / 2 + 0.004), MAT.dark); }
     else { for (const s of [1, -1]) { part(m, 0.02, 0.02, 0.05, lw / 2 - 0.06, hy, s * (th / 2 + 0.025), MAT.handle); part(m, 0.12, 0.02, 0.02, lw / 2 - 0.11, hy, s * (th / 2 + 0.05), MAT.handle); } }
-    if (pet && lw > 0.5) { for (const s of [1, -1]) part(m, 0.22, 0.26, 0.004, 0, -hgt / 2 + 0.2, s * (th / 2 + 0.002), MAT.dark); }
+    if (pet && lw > 0.5) { for (const s of [1, -1]) part(m, 0.22, 0.26, 0.004, 0, -hgt / 2 + 0.2, s * (th / 2 + 0.009), MAT.dark); }
     return m;
   };
   const leaf = (hingeAt, closedDir, lw) => {
@@ -723,7 +746,7 @@ function applyPaints() {
         if (c) return matFor(c, false, !!(ud.sidingFaces && ud.sidingFaces.includes(i)));
         return ud.sidingFaces && ud.sidingFaces.includes(i) ? sd : d;
       });
-    } else m.material = all ? (ud.smooth ? matPart(all) : matFor(all, ud.doubleSide)) : ud.def;
+    } else { m.material = all ? (ud.smooth ? matPart(all) : matFor(all, ud.doubleSide)) : ud.def; for (const c of m.children) if (c.userData.follow) c.material = m.material; }
   }
   shadowDirty = true;
 }
@@ -1231,7 +1254,7 @@ function pick(cx, cy) {
   return hits.find((h) => !hiddenObj(h.object)) || null;
 }
 function handleTap(cx, cy) {
-  if (mode === 'walk') { if (overhead) overTap(cx, cy); return; }
+  if (mode === 'walk') { if (overhead) overTap(cx, cy); else if (doorCOpen) { const k = pick(cx, cy)?.object.userData.paintKey; if (/^dw/.test(k)) selDoor(k.slice(1)); } return; }
   if (mode === 'memo' && !$('#memoBox').hidden && $('#memoText').value.trim()) { toast('書きかけのメモがあります。保存するか、やめるを押してください', 3000); return; }
   const hit = pick(cx, cy);
   if (!hit) { toast('そこには何もありません'); return; }
@@ -1532,14 +1555,14 @@ function goWin([w, o]) {
   const c = (o.a + o.b) / 2, v = w.dir === 'v', fl = FL[w.L], sgn = w.at < (v ? W : D) / 2 ? 1 : -1;
   for (const s of w.ext ? [sgn] : [sgn, -sgn]) {
     let best = null;
-    for (let d = 0.4; d < 2.4; d += 0.1) { const x = v ? w.at + s * d : c, z = v ? c : w.at + s * d; if (blocked(x, z, fl) || !Number.isFinite(groundAt(x, z, fl))) { if (best) break; } else best = [x, z]; }
+    for (let d = 0.4; d < 2.4; d += 0.1) { const x = v ? w.at + s * d : c, z = v ? c : w.at + s * d; if (blocked(x, z, fl) || !(Math.abs(groundAt(x, z, fl) - fl) < 0.05)) { if (best) break; } else best = [x, z]; }
     if (!best) continue;
     if (overhead) setOverhead(false);
     const y = (o.panes[0][0] + o.panes[o.panes.length - 1][1]) / 2, far = Math.abs((v ? best[0] : best[1]) - w.at);
     tp(best[0], best[1], groundAt(best[0], best[1], fl), v ? (s > 0 ? Math.PI / 2 : -Math.PI / 2) : (s > 0 ? 0 : Math.PI), Math.atan2(y - eyeH(), far) * 0.6);
     return;
   }
-  toast('この窓の前には立てません。「上から」で見てください');
+  toast('この前には立てません。「上から」で見てください');
 }
 function showShared() {
   const lines = winChangeLines(), n = Object.keys(paints).length, box = $('#shareList'); box.textContent = '';
@@ -2039,28 +2062,62 @@ function openKit(on) {
   if (on) { openSun(false); openMorn(false); openLoft(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
   kitOpen = on; $('#kitBox').hidden = !on; $('#kitBtn').classList.toggle('on', on); $('#kitBtn').setAttribute('aria-pressed', on); placeStick();
 }
-/* ---------- ドアの色（永大産業 スキスム） ---------- */
-function showDoorC() {
-  const sk = skism(settings.doorSk), box = $('#doorRows'); box.textContent = '';
-  $('#doorName').textContent = sk ? `${sk.name}柄（${sk.code}・スキスム${sk.series}）` : '標準（デザインの型の色）';
-  for (const [series, list] of Object.entries(SKISM)) {
-    const row = el('div', { class: 'kitSw' });
-    for (const [code, name, kind, c] of [...(series === 'S' ? [['std', '標準']] : []), ...list]) {
-      const on = (sk ? sk.code : 'std') === code, dark = c && new THREE.Color(c).getHSL({}).l < 0.3;
-      row.append(el('button', { 'data-sk': code, 'aria-label': name, 'aria-pressed': on, class: on ? 'on' : '', onclick: () => setDoorC(code),
-        style: !c ? '' : `color:${dark ? '#fff' : '#333'};background:` + (kind === 'wood' ? `repeating-linear-gradient(90deg,${c} 0 6px,color-mix(in srgb,${c} 88%,#5a4030) 6px 8px)` : kind === 'gloss' ? `linear-gradient(135deg,${c} 55%,#fff 60%,${c} 72%)` : c) }, c ? code : '標準'));
-    }
-    box.append(el('div', { class: 'kitRow' }, el('span', {}, el('b', {}, 'スキスム' + series), el('small', {}, `${list.length}色`)), row));
-  }
-  $('#doorTrim').checked = settings.doorTrim; $('#doorTrim').disabled = !sk;
+/* ---------- ドアの色と形（室内: 永大産業 スキスム、玄関: LIXIL エルムーブ2 防火戸） ---------- */
+const DOORS = walls.flatMap((w, wi) => (w.ops || []).map((op, oi) => ({ w, op, id: `w${wi}o${oi}`, name: op.name }))).filter((d) => d.op.kind === 'door' && !/防音|浴室/.test(d.name));
+const ENT = DOORS.find((d) => d.name.includes('玄関')), ROOMS = DOORS.filter((d) => d !== ENT);
+let doorSel = 'all', doorTab = 'c';   // 選んでいるドア（all: 室内ドア全部）と、色・形のどちらを見せるか
+const yen = (n) => (n ? n.toLocaleString('ja-JP') + '円' : '');
+function swatch([code, name, kind, c], on, act) {
+  const dark = c && new THREE.Color(c).getHSL({}).l < 0.3;
+  return el('button', { 'data-sk': code, 'aria-label': name, 'aria-pressed': on, class: on ? 'on' : '', onclick: act,
+    style: !c ? '' : `color:${dark ? '#fff' : '#333'};background:` + (kind === 'wood' ? `repeating-linear-gradient(90deg,${c} 0 6px,color-mix(in srgb,${c} 88%,#5a4030) 6px 8px)` : kind === 'gloss' || kind === 'metal' ? `linear-gradient(135deg,${c} 55%,#fff 60%,${c} 72%)` : c) }, c ? code : '標準');
 }
-function refreshDoors() { saveSettings(); applyDoor(); showDoorC(); shadowDirty = true; invalidate(); }
-function setDoorC(code) {
-  const left = $('#doorRows').querySelectorAll('.kitSw'), at = [...left].map((r) => r.scrollLeft);
-  settings.doorSk = code; refreshDoors();
-  $('#doorRows').querySelectorAll('.kitSw').forEach((r, i) => { r.scrollLeft = at[i]; });
-  const n = Object.keys(paints).filter((k) => /^dw/.test(k)).length;
-  if (n) toast(`「色」で塗ったドア ${n} か所は、その色のままです`, 3000);
+function shapeBtn(sh, color, on, right, act) { const b = el('button', { 'data-shape': sh.code, 'aria-label': sh.name || sh.code, 'aria-pressed': on, class: on ? 'on' : '', onclick: act }); b.innerHTML = thumb(sh, color, right); b.append(el('span', {}, sh.code)); return b; }
+function showDoorC() {
+  const box = $('#doorRows'), sel = $('#doorSel'), isEnt = doorSel === ENT.id, st = STYLES.find((q) => q.id === settings.style) || STYLES[0]; box.textContent = ''; sel.textContent = '';
+  sel.append(el('option', { value: 'all' }, `室内ドア全部（${ROOMS.length}枚）`), ...ROOMS.map((d) => el('option', { value: d.id }, d.name + (settings.doorEach[d.id] ? '（個別）' : ''))), el('option', { value: ENT.id }, '玄関ドア（エルムーブ2 防火戸）')); sel.value = doorSel;
+  for (const b of $$('#doorTabs button')) { b.classList.toggle('on', b.dataset.dt === doorTab); b.setAttribute('aria-pressed', b.dataset.dt === doorTab); }
+  const line = (label, sub, kids, cls = '') => box.append(el('div', { class: 'kitRow' }, el('span', {}, el('b', {}, label), el('small', {}, sub)), el('div', { class: 'kitSw ' + cls }, ...kids)));
+  if (isEnt) {
+    const p = entPick(), rows = p ? LMOVE.filter(([c]) => p.e.colors.includes(c)) : [];
+    $('#doorName').textContent = p ? `${p.e.code}型 ${p.e.name}・${p.q.name}（${p.q.code}）` : '標準（商品を選んでいない状態）';
+    if (doorTab === 's') line('形', `${ENTS.length}種`, [shapeBtn({ code: '標準', parts: [] }, st.ent, !p, true, () => setEnt('std')), ...ENTS.map((e) => shapeBtn(e, lmove(e.colors.includes(settings.entColor) ? settings.entColor : e.colors[0]).color, p?.e === e, true, () => setEnt(e.code)))], 'shapes');
+    else if (p) line('色', `${rows.length}色`, rows.map((q) => swatch(q, q[0] === p.q.code, () => setEnt(p.e.code, q[0])))); else box.append(el('p', { class: 'note' }, '先に「形」を選んでください。形によって選べる色が変わります。'));
+  } else {
+    const p = doorSel === 'all' ? { q: skism(settings.doorSk), shape: shapeOf(settings.doorShape) || shapeOf('FF') } : doorPick(doorSel), code = p.q ? p.q.code : 'std', y = yen(priceOf(p.shape.code, code));
+    $('#doorName').textContent = `${p.q ? `${p.q.name}柄（${p.q.code}・スキスム${p.q.series}）` : '標準の色'}・${p.shape.code}型${y ? `　定価 ${y}〜` : ''}`;
+    if (doorTab === 'c') for (const [series, list] of Object.entries(SKISM)) line('スキスム' + series, `${list.length}色`, [...(series === 'S' ? [['std', '標準']] : []), ...list].map((q) => swatch(q, q[0] === code, () => setDoorC(q[0], p.shape.code))));
+    else { const L = shapesOf(p.q?.code); line('形', `${L.length}種`, L.map((k) => shapeBtn(shapeOf(k), p.q ? p.q.color : st.door, k === p.shape.code, false, () => setDoorC(code, k))), 'shapes'); }
+  }
+  $('#doorTrim').checked = settings.doorTrim; $('#doorTrimRow').hidden = isEnt; $('#doorSame').hidden = !settings.doorEach[doorSel];
+}
+function refreshDoors() {
+  const at = $$('#doorRows .kitSw').map((r) => r.scrollLeft);
+  saveSettings(); buildWalls(); showDoorC(); shadowDirty = true; invalidate();
+  $$('#doorRows .kitSw').forEach((r, i) => { r.scrollLeft = at[i] || 0; });
+}
+const unpaint = (id) => { if (paints['d' + id + '|*']) { delete paints['d' + id + '|*']; savePaints(); } };
+function setDoorC(c, s) {
+  const ok = shapesOf(c === 'std' ? undefined : c).includes(s), one = doorSel !== 'all';
+  if (!ok) { toast(`この色には ${s}型が無いので、飾りのない FF型にしました`, 3000); s = 'FF'; }
+  if (one) { settings.doorEach[doorSel] = { c, s }; unpaint(doorSel); } else { settings.doorSk = c; settings.doorShape = s; }
+  refreshDoors();
+  if (one || !ok) return;
+  const n = ROOMS.filter((d) => settings.doorEach[d.id]).length, k = ROOMS.filter((d) => paints['d' + d.id + '|*']).length;
+  if (n + k) toast(`個別に決めたドア ${n + k} 枚は、そのままです`, 3000);
+}
+function setEnt(s, c) {
+  const e = entOf(s); settings.entShape = s; if (c) settings.entColor = c;
+  if (e && !e.colors.includes(settings.entColor)) { settings.entColor = e.colors[0]; toast(`${s}型に無い色だったので、${lmove(e.colors[0]).name}にしました`, 3000); }
+  unpaint(ENT.id); refreshDoors();
+}
+/** ドアを選ぶ。go: その前へ行く */
+function selDoor(id, go) {
+  const d = DOORS.find((q) => q.id === id);
+  if (id !== 'all' && !d) { toast('このドアは別の商品なので、ここでは選べません', 2500); return; }
+  doorSel = id; showDoorC(); $('#doorRows .on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); placeStick();
+  if (!go || !d) return;
+  if (d === ENT) { tp((d.op.a + d.op.b) / 2, d.w.at - 1.75, groundAt((d.op.a + d.op.b) / 2, d.w.at - 1.75, 0), Math.PI, -0.12); updateHud(); } else { goWin([d.w, { ...d.op, panes: [[0.5, 1.7]] }]); updateHud(); }
 }
 let doorCOpen = false;
 function openDoorC(on) {
@@ -2069,9 +2126,13 @@ function openDoorC(on) {
   doorCOpen = on; $('#doorBox').hidden = !on; placeStick();
 }
 $('#doorClose').addEventListener('click', () => openDoorC(false));
+$('#doorSel').addEventListener('change', (e) => selDoor(e.target.value, true));
+for (const b of $$('#doorTabs button')) b.addEventListener('click', () => { doorTab = b.dataset.dt; showDoorC(); $('#doorRows .on')?.scrollIntoView({ block: 'nearest', inline: 'center' }); placeStick(); });
+$('#doorSame').addEventListener('click', () => { delete settings.doorEach[doorSel]; refreshDoors(); });
 $('#doorTrim').addEventListener('change', (e) => { settings.doorTrim = e.target.checked; refreshDoors(); });
 $('#doorHere').addEventListener('click', () => openDoorC(true));
-$('#doorGo').addEventListener('click', () => { if (overhead) setOverhead(false); $('#panel').hidden = true; tp(2.02, 6.45, FL[2], 0, -0.1); updateHud(); openDoorC(true); });
+$('#entGo').addEventListener('click', () => { if (overhead) setOverhead(false); doorTab = 's'; openDoorC(true); selDoor(ENT.id, true); });
+$('#doorGo').addEventListener('click', () => { doorSel = 'all'; if (overhead) setOverhead(false); $('#panel').hidden = true; tp(2.02, 6.45, FL[2], 0, -0.1); updateHud(); openDoorC(true); });
 $('#kitBtn').addEventListener('click', () => openKit(!kitOpen));
 $('#kitClose').addEventListener('click', () => openKit(false));
 $('#kitSame').addEventListener('change', (e) => { settings.kitSame = e.target.checked; saveSettings(); matchCup(); savePaints(); applyPaints(); invalidate(); });
@@ -2458,7 +2519,7 @@ function frame(now) {
   player.eyeY += (player.feet + eyeH() - player.eyeY) * Math.min(1, dt * 12);
   const L = levelOf(player.feet);
   for (const d of doors) {
-    const near = settings.doorsOpen || mornNear(d) || (d.L === L && Math.hypot(player.x - d.cx, player.z - d.cz) < 1.35);
+    const near = !(doorCOpen && (doorSel === 'all' || doorSel === d.id)) && (settings.doorsOpen || mornNear(d) || d.L === L && Math.hypot(player.x - d.cx, player.z - d.cz) < 1.35);   // ドアの色と形を選んでいる間は、見えるように閉めておく
     const to = near ? 1 : 0;
     if (d.amt === to) continue;
     let a = d.amt + (to - d.amt) * Math.min(1, dt * 6);
@@ -2518,7 +2579,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.16.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.17.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2577,7 +2638,8 @@ window.__hw = {
   }),
   ceil: (x, z, f) => { const r = new THREE.Raycaster(new THREE.Vector3(x, f + 2.1, z), new THREE.Vector3(0, 1, 0)); const h = r.intersectObjects(pickables, false)[0]; return h ? h.distance + 2.1 : null; },
   loft: () => ({ ...loftRoom(), h: settings.loftH, up: loftUp, open: loftOpen }),
-  doorMat: () => ({ code: settings.doorSk, now: doorNow, map: !!MAT.door.map, trim: MAT.doorTrim.color.getHexString(), trimMap: !!MAT.doorTrim.map }),
+  doorPick: (id) => { const p = doorPick(id); return { c: p.q?.code || 'std', s: p.shape.code, own: p.own }; }, ent: () => { const p = entPick(); return p && { s: p.e.code, c: p.q.code }; }, doorIds: () => ({ rooms: ROOMS.map((d) => d.id), ent: ENT.id }),
+  doorSeen: (id) => { const o = pickables.find((m) => m.userData.paintKey === 'd' + id); return { parts: o.children.length, map: !!o.material.map, color: o.material.color.getHexString(), amt: doorAmt[id] || 0 }; },
   shareUrl, setMode, hits: (x, z, f) => blocked(x, z, f), sun: openSun, morn: openMorn, mornAt: (t) => { mornSeek(t); return morn.pos; }, mornRes: () => morn && { ...morn.res, all: Object.fromEntries(Object.entries(morn.all).map(([k, r]) => [k, { end: r.end, cross: r.cross, people: r.people.map(({ segs, ...p }) => p) }])), t: morn.t, play: morn.play, follow: morn.follow, lamp: morn.lamp },
   sunAt: (s, h) => { const q = sunAt(s, h); return { alt: q.alt / RAD, bearing: q.bearing, ...sunTimes(s) }; }, lit: litTimes, neighbours: () => (SITE ? SITE.buildings.filter((b) => /想定/.test(b.name || '')).map((b) => ({ name: b.name, bb: b.bb, h: b.h })) : []),
   over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
