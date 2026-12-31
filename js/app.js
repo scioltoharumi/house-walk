@@ -1,19 +1,20 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.15.0';
-import { createSky, horizonColor } from './sky.js?v=0.15.0';
-import { createFx } from './fx.js?v=0.15.0';
-import { encode, decode, lookOf } from './share.js?v=0.15.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.15.0';
-import { createDay, dayU, installDay } from './day.js?v=0.15.0';
+import * as TEX from './tex.js?v=0.16.0';
+import { createSky, horizonColor } from './sky.js?v=0.16.0';
+import { createFx } from './fx.js?v=0.16.0';
+import { SKISM, skism } from './skism.js?v=0.16.0';
+import { encode, decode, lookOf } from './share.js?v=0.16.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.16.0';
+import { createDay, dayU, installDay } from './day.js?v=0.16.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.15.0';
+} from './plan.js?v=0.16.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.15.0'), optional('./detail/furniture.js?v=0.15.0'), optional('./site.js?v=0.15.0'), optional('./detail/people.js?v=0.15.0'), optional('./detail/stuff.js?v=0.15.0'), optional('./detail/kit.js?v=0.15.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.16.0'), optional('./detail/furniture.js?v=0.16.0'), optional('./site.js?v=0.16.0'), optional('./detail/people.js?v=0.16.0'), optional('./detail/stuff.js?v=0.16.0'), optional('./detail/kit.js?v=0.16.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -52,7 +53,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorTrim: false, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -188,7 +189,9 @@ const MAT = {
   door: std(tx(TEX.woodgrain('#c9ae8c'))),
   doorEnt: out(std(tx(TEX.woodgrain('#5a4636')))),
   doorSound: std({ color: 0xe9e7e2, roughness: 0.6 }),
+  doorBath: std({ color: 0xf1f3f4, roughness: 0.4 }),   // 浴室のドアはユニットバスの部材（白い樹脂）
   trim: std({ color: 0xf1efea, roughness: 0.6 }),
+  doorTrim: std({ color: 0xf1efea, roughness: 0.6, side: THREE.DoubleSide, shadowSide: THREE.FrontSide }),   // 両面を描く：角のごく細い隙間から、後ろの壁の白が透けないように
   handle: std({ color: 0xd9dcdf, roughness: 0.25, metalness: 0.9 }),
   dark: std({ color: 0x2b2d30, roughness: 0.6 }),
   cap: out(std({ color: 0x3b434c, roughness: 0.9 })),   // 俯瞰で切った壁の切り口
@@ -215,19 +218,32 @@ function retex(m, set) {
   Object.assign(m, tx(set)); m.needsUpdate = true;
   for (const t of old) if (t && ![m.map, m.normalMap, m.roughnessMap, m.metalnessMap].includes(t)) t.dispose();
 }
+/** 室内ドアの色を材料に入れる。スキスムの色を選んでいればその色柄、無ければデザインの型の色 */
+let doorNow = 'wood' + STYLES[0].door, trimNow = '';
+function applyDoor() {
+  const st = STYLES.find((q) => q.id === settings.style) || STYLES[0], sk = skism(settings.doorSk), kind = sk ? sk.kind : 'wood', c = sk ? sk.color : st.door;
+  const put = (m, flat) => {
+    if (flat || kind === 'gloss' || kind === 'solid') { retex(m, { map: null, normalMap: null, roughnessMap: null, metalnessMap: null }); m.color.set(flat || c); m.roughness = flat ? 0.6 : kind === 'gloss' ? 0.12 : 0.5; return; }
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap']) if (m[k]) { m[k].dispose(); m[k] = null; }
+    m.color.set('#ffffff'); m.roughness = 1; retex(m, kind === 'matte' ? TEX.plain(c, 8, 2, 0.6) : TEX.woodgrain(c));
+  };
+  if (doorNow !== kind + c) { put(MAT.door); doorNow = kind + c; }
+  const t = sk && settings.doorTrim ? kind + c : 'flat' + st.trim;
+  if (trimNow !== t) { put(MAT.doorTrim, sk && settings.doorTrim ? null : st.trim); trimNow = t; }
+}
 /** デザインの型を当てる。変わった所だけ作り直す */
 function applyStyle(id) {
   const st = STYLES.find((q) => q.id === id) || STYLES[0], now = styleNow, K = kitMod?.M;
   const tex = (key, m, make) => { if (now[key] !== st[key]) { retex(m, make(st[key])); now[key] = st[key]; } };
   const tint = (key, m) => { if (m && now[key] !== st[key]) { m.color.set(st[key]); now[key] = st[key]; } };
-  tex('floor', MAT.wood, TEX.flooring); tex('door', MAT.door, TEX.woodgrain); tex('ent', MAT.doorEnt, TEX.woodgrain);
+  tex('floor', MAT.wood, TEX.flooring); tex('ent', MAT.doorEnt, TEX.woodgrain);
   tex('stair', MAT.stair, TEX.woodgrain); tex('rail', MAT.rail, TEX.woodgrain);
   tex('tile', MAT.tile, (c) => TEX.tiles(c, 0.3)); if (TEX.roofing) tex('roof', MAT.roof, TEX.roofing);
   tint('wall', MAT.wall); tint('ceil', MAT.ceil); tint('trim', MAT.trim); tint('frame', MAT.frame); tint('cab', MAT.cab);
   if (K) { K.cab.color.set(st.cab); K.fabricGray.color.set(st.fabric); [K.wood, K.woodMid, K.woodDark].forEach((m, i) => m.color.set(st.wood[i])); }
   const [kind, c] = st.siding;
   if (sidingC[kind] !== c) { retex(SIDING[kind], SIDING_TEX[kind](c)); sidingC[kind] = c; }
-  settings.siding = kind; settings.style = st.id;
+  settings.siding = kind; settings.style = st.id; applyDoor();
 }
 const FACADES = ['#d9d4c8', '#c7c2b8', '#e6e3dc', '#b9b1a4', '#a7adb3', '#d6c9b4', '#8f8a84'].map((c) => out(std(tx(TEX.facade(c)))));
 const paintCache = new Map();
@@ -416,23 +432,31 @@ function buildWall(w, wi) {
         else box(b0, s1, fl, fl + 0.06, c - 0.004, c + 0.004, MAT.trim, o);
       }
     }
+    return part;
   };
-  const solid = (s0, s1) => {
+  /** door0・door1: 端がドアの枠に隠れるか。隠れる端の面は描かない（真横に近い向きで見ると、濃い色の枠の上に壁の白が点々と出るため） */
+  const solid = (s0, s1, door0, door1) => {
     if (s1 - s0 < 0.002) return;
     const pts = [s0, ...cuts.filter((c) => c > s0 + 0.01 && c < s1 - 0.01), s1];
     // 隣の区画とは 1mm 重ねる（ぴったり突き合わせると、計算の誤差で継ぎ目から向こうが点々と透ける）
-    for (let i = 0; i < pts.length - 1; i++) piece(pts[i] - (i > 0 ? 0.001 : 0), pts[i + 1], base, top);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const part = piece(pts[i] - (i > 0 ? 0.001 : 0), pts[i + 1], base, top), v = w.dir === 'v', off = [];
+      if (door0 && i === 0) off.push(v ? 5 : 1);
+      if (door1 && i === pts.length - 2) off.push(v ? 4 : 0);
+      if (part && off.length) part.geometry.groups = part.geometry.groups.filter((q) => !off.includes(q.materialIndex));
+    }
     shape(L, 'wall', w, s0, s1, E);
   };
-  let at = w.a - E + 0.001;   // 端の面は 1mm 引っ込める（直交する壁の面と重ならないように）
+  let byDoor = false, at = w.a - E + 0.001;   // 端の面は 1mm 引っ込める（直交する壁の面と重ならないように）
   for (const op of effOps(wi)) {
     if (op.a < at - 0.002 || op.b <= op.a) continue;   // 重なった開口は建てない
-    solid(at, op.a);
+    const hid = op.kind === 'door' ? 0.012 : 0;   // ドアの脇の壁は、端を枠の中に引っ込める
+    solid(at, op.a - hid, byDoor, op.kind === 'door');
     if (op.kind === 'win') buildWindow(w, wi, op, base, top, piece, P);
     else buildDoor(w, wi, op, base, top, piece, P, vTop);
-    at = op.b;
+    at = op.b + hid; byDoor = op.kind === 'door';
   }
-  solid(at, w.b + E - 0.001);
+  solid(at, w.b + E - 0.001, byDoor);
 }
 
 function shape(L, t, w, s0, s1, half) {
@@ -465,17 +489,18 @@ function buildWindow(w, wi, op, base, top, piece, P) {
 function buildDoor(w, wi, op, base, top, piece, P, vTop) {
   const fl = FL[w.L];
   const sill = op.sill || 0, head = op.head || DOOR_H;
-  if (sill > 0) piece(op.a - 0.001, op.b + 0.001, base, fl + sill);
-  piece(op.a - 0.001, op.b + 0.001, fl + head, top);
+  if (sill > 0) piece(op.a - 0.013, op.b + 0.013, base, fl + sill);
+  piece(op.a - 0.013, op.b + 0.013, fl + head, top);
   const y0 = fl + sill, hgt = Math.min(head - sill - 0.01, vTop - fl - sill), width = op.b - op.a;
   const nm = op.name || 'ドア';
   const ent = nm.includes('玄関'), snd = nm.includes('防音'), pet = nm.includes('ペット');
-  const lm = ent ? MAT.doorEnt : snd ? MAT.doorSound : MAT.door, th = snd ? 0.05 : 0.036;
+  const lm = ent ? MAT.doorEnt : snd ? MAT.doorSound : nm.includes('浴室') ? MAT.doorBath : MAT.door, th = snd ? 0.05 : 0.036;
   const ud = { name: nm, paintKey: 'd' + op.id };
   // 枠（左右と上）
   const fo = { half: E + 0.01, ud: { name: nm + 'の枠' }, collide: false };
-  P(op.a - 0.022, op.a, y0, y0 + hgt + 0.022, MAT.trim, fo); P(op.b, op.b + 0.022, y0, y0 + hgt + 0.022, MAT.trim, fo);
-  P(op.a, op.b, y0 + hgt, y0 + hgt + 0.022, MAT.trim, fo);
+  const fm = lm === MAT.door ? MAT.doorTrim : MAT.trim;
+  P(op.a - 0.022, op.a, y0, y0 + hgt + 0.022, fm, fo); P(op.b, op.b + 0.022, y0, y0 + hgt + 0.022, fm, fo);
+  P(op.a, op.b, y0 + hgt, y0 + hgt + 0.022, fm, fo);
   const d = { id: op.id, L: w.L, parts: [], cx: w.dir === 'v' ? w.at : (op.a + op.b) / 2, cz: w.dir === 'v' ? (op.a + op.b) / 2 : w.at };
   const phi = (vx, vz) => Math.atan2(-vz, vx);
   const part = (parent, sx, sy, sz, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); m.position.set(x, y, z); parent.add(m); return m; };
@@ -1122,7 +1147,7 @@ function moveStick(e) {
 }
 /** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
 function placeStick() {
-  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#shareBox'].map($).find((b) => !b.hidden);
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#shareBox'].map($).find((b) => !b.hidden);
   document.body.classList.toggle('sheet-open', !!s);
   // 横持ちのスマホでは箱が右に出るので、丸は動かさない。縦持ちでは下の切り替えボタンのぶんも上げる
   const land = matchMedia('(orientation: landscape) and (max-height: 500px)').matches, phone = matchMedia('(max-width: 520px)').matches;
@@ -1521,7 +1546,7 @@ function showShared() {
   lines.forEach((l, i) => box.append(el('button', { class: 'shareItem', onclick: () => goWin(lines.at[i]) }, l)));
   $('#shareSum').textContent = `窓の変更 ${lines.length} か所${lines.length ? '（押すと、その窓の前へ）' : ''}・塗った色 ${n} か所`;
 }
-function openShared(on) { if (on) { setMode('walk'); showShared(); } $('#shareBox').hidden = !on; $('#sharedBtn').classList.toggle('on', on); $('#sharedBtn').setAttribute('aria-pressed', on); placeStick(); }
+function openShared(on) { if (on) { setMode('walk'); openDoorC(false); showShared(); } $('#shareBox').hidden = !on; $('#sharedBtn').classList.toggle('on', on); $('#sharedBtn').setAttribute('aria-pressed', on); placeStick(); }
 function leaveShared() { try { sessionStorage.removeItem('hw.link'); } catch { /* 消せなくても、リンクを外せば元に戻る */ } history.replaceState(null, '', location.pathname + location.search); location.reload(); }
 $('#sharedBtn').addEventListener('click', () => openShared($('#shareBox').hidden));
 $('#shareClose').addEventListener('click', () => openShared(false));
@@ -1587,7 +1612,7 @@ function closeSheets() {
 }
 function setMode(m) {
   if (m !== 'walk' && !$('#shareBox').hidden) openShared(false);
-  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); }
+  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); }
   mode = m;
   closeSheets();
   measureA = null; if (!measures.length) $('#measureText').textContent = '測りたい2点を順にタップしてください';
@@ -1725,7 +1750,7 @@ function showSun() {
 }
 function openSun(on) {
   if (on === sunOpen) return;
-  if (on) { openMorn(false); openLoft(false); openKit(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
+  if (on) { openMorn(false); openLoft(false); openKit(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
   sunOpen = on; sunMini = false; sunKey = '';
   $('#sunBox').hidden = !on; $('#sunBtn').classList.toggle('on', on); $('#sunBtn').setAttribute('aria-pressed', on);
   if (overhead) applyCut();   // 開いている間は壁を切らない（切ると、本当は壁で止まる光まで入る）
@@ -2011,9 +2036,42 @@ function showKit() {
 }
 function openKit(on) {
   if (on === kitOpen) return;
-  if (on) { openSun(false); openMorn(false); openLoft(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
+  if (on) { openSun(false); openMorn(false); openLoft(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
   kitOpen = on; $('#kitBox').hidden = !on; $('#kitBtn').classList.toggle('on', on); $('#kitBtn').setAttribute('aria-pressed', on); placeStick();
 }
+/* ---------- ドアの色（永大産業 スキスム） ---------- */
+function showDoorC() {
+  const sk = skism(settings.doorSk), box = $('#doorRows'); box.textContent = '';
+  $('#doorName').textContent = sk ? `${sk.name}柄（${sk.code}・スキスム${sk.series}）` : '標準（デザインの型の色）';
+  for (const [series, list] of Object.entries(SKISM)) {
+    const row = el('div', { class: 'kitSw' });
+    for (const [code, name, kind, c] of [...(series === 'S' ? [['std', '標準']] : []), ...list]) {
+      const on = (sk ? sk.code : 'std') === code, dark = c && new THREE.Color(c).getHSL({}).l < 0.3;
+      row.append(el('button', { 'data-sk': code, 'aria-label': name, 'aria-pressed': on, class: on ? 'on' : '', onclick: () => setDoorC(code),
+        style: !c ? '' : `color:${dark ? '#fff' : '#333'};background:` + (kind === 'wood' ? `repeating-linear-gradient(90deg,${c} 0 6px,color-mix(in srgb,${c} 88%,#5a4030) 6px 8px)` : kind === 'gloss' ? `linear-gradient(135deg,${c} 55%,#fff 60%,${c} 72%)` : c) }, c ? code : '標準'));
+    }
+    box.append(el('div', { class: 'kitRow' }, el('span', {}, el('b', {}, 'スキスム' + series), el('small', {}, `${list.length}色`)), row));
+  }
+  $('#doorTrim').checked = settings.doorTrim; $('#doorTrim').disabled = !sk;
+}
+function refreshDoors() { saveSettings(); applyDoor(); showDoorC(); shadowDirty = true; invalidate(); }
+function setDoorC(code) {
+  const left = $('#doorRows').querySelectorAll('.kitSw'), at = [...left].map((r) => r.scrollLeft);
+  settings.doorSk = code; refreshDoors();
+  $('#doorRows').querySelectorAll('.kitSw').forEach((r, i) => { r.scrollLeft = at[i]; });
+  const n = Object.keys(paints).filter((k) => /^dw/.test(k)).length;
+  if (n) toast(`「色」で塗ったドア ${n} か所は、その色のままです`, 3000);
+}
+let doorCOpen = false;
+function openDoorC(on) {
+  if (on === doorCOpen) return;
+  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showDoorC(); }
+  doorCOpen = on; $('#doorBox').hidden = !on; placeStick();
+}
+$('#doorClose').addEventListener('click', () => openDoorC(false));
+$('#doorTrim').addEventListener('change', (e) => { settings.doorTrim = e.target.checked; refreshDoors(); });
+$('#doorHere').addEventListener('click', () => openDoorC(true));
+$('#doorGo').addEventListener('click', () => { if (overhead) setOverhead(false); $('#panel').hidden = true; tp(2.02, 6.45, FL[2], 0, -0.1); updateHud(); openDoorC(true); });
 $('#kitBtn').addEventListener('click', () => openKit(!kitOpen));
 $('#kitClose').addEventListener('click', () => openKit(false));
 $('#kitSame').addEventListener('change', (e) => { settings.kitSame = e.target.checked; saveSettings(); matchCup(); savePaints(); applyPaints(); invalidate(); });
@@ -2046,7 +2104,7 @@ function showLoft() {
 }
 function openLoft(on) {
   if (on === loftOpen) return;
-  if (on) { openSun(false); openMorn(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; if (!settings.furniture) { settings.furniture = true; furnGroup.visible = true; saveSettings(); showStuff(); showSettings(); } }
+  if (on) { openSun(false); openMorn(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; if (!settings.furniture) { settings.furniture = true; furnGroup.visible = true; saveSettings(); showStuff(); showSettings(); } }
   else loftDown();
   loftOpen = on; $('#loftBox').hidden = !on; $('#loftBtn').classList.toggle('on', on); $('#loftBtn').setAttribute('aria-pressed', on);
   if (on) showLoft(); placeStick();
@@ -2097,7 +2155,7 @@ const mornClock = (t) => hhmm(settings.up1 + t / 3600);
 function openMorn(on) {
   if (on === !!morn) return;
   if (on) {
-    openSun(false); openLoft(false); openKit(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
+    openSun(false); openLoft(false); openKit(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
     const st = { x: 2.6, z: -2.6, f: 0 };
     try {
       const m = { t: 0, play: false, mini: false, follow: 'a', lamp: false, hour: settings.hour, third: settings.third, sunT: -1, wall: 0 };
@@ -2437,7 +2495,7 @@ function updateHud() {
   if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen) showLux();
   drawMap();
   const r = canvas.getBoundingClientRect();
-  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#shareBox'].some((q) => !$(q).hidden);
+  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#shareBox'].some((q) => !$(q).hidden);
   const hit = quiet ? null : pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
   if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
@@ -2449,6 +2507,7 @@ buildWalls();
 buildPeople();
 applyIndoor(staticGroup); applyIndoor(wallGroup);
 // 前に選んだデザインの型に戻す（外壁の種類は、あとから個別に変えた設定を優先する）
+applyDoor();
 if (settings.style !== 'natural') { const sd = settings.siding; applyStyle(settings.style); settings.siding = sd; applyPaints(); }
 applyQuality();
 updateSun();
@@ -2459,7 +2518,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.15.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.16.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2518,6 +2577,7 @@ window.__hw = {
   }),
   ceil: (x, z, f) => { const r = new THREE.Raycaster(new THREE.Vector3(x, f + 2.1, z), new THREE.Vector3(0, 1, 0)); const h = r.intersectObjects(pickables, false)[0]; return h ? h.distance + 2.1 : null; },
   loft: () => ({ ...loftRoom(), h: settings.loftH, up: loftUp, open: loftOpen }),
+  doorMat: () => ({ code: settings.doorSk, now: doorNow, map: !!MAT.door.map, trim: MAT.doorTrim.color.getHexString(), trimMap: !!MAT.doorTrim.map }),
   shareUrl, setMode, hits: (x, z, f) => blocked(x, z, f), sun: openSun, morn: openMorn, mornAt: (t) => { mornSeek(t); return morn.pos; }, mornRes: () => morn && { ...morn.res, all: Object.fromEntries(Object.entries(morn.all).map(([k, r]) => [k, { end: r.end, cross: r.cross, people: r.people.map(({ segs, ...p }) => p) }])), t: morn.t, play: morn.play, follow: morn.follow, lamp: morn.lamp },
   sunAt: (s, h) => { const q = sunAt(s, h); return { alt: q.alt / RAD, bearing: q.bearing, ...sunTimes(s) }; }, lit: litTimes, neighbours: () => (SITE ? SITE.buildings.filter((b) => /想定/.test(b.name || '')).map((b) => ({ name: b.name, bb: b.bb, h: b.h })) : []),
   over: setOverhead, orbit, style: pickStyle, styles: STYLES.map((q) => q.id),
