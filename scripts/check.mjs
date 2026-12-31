@@ -586,6 +586,16 @@ try {
     await shot("11a-玄関ドア"); await click('[data-dt="s"]'); await click('[data-shape="標準"]'); await selD("all"); await click('[data-dt="c"]');
     await ev('window.__hw.style("mono")'); check("色: デザインを変えても、選んだドアの色は残る", (await dp(d1)).c === "LN"); await ev('window.__hw.style("natural")');
     await click('[data-sk="std"]'); check("色: 標準に戻せる", (await dp(d1)).c === "std" && (await ev("window.__hw.ent()")) === null); await click("#doorClose");
+    // 床材
+    await setMode("paint"); await click("#floorHere"); const fl = () => ev("window.__hw.floors()"), selF = (i) => ev(`(() => { const e = document.querySelector("#floorSel"); e.value = ${js(i)}; e.dispatchEvent(new Event("change")); return true; })()`);
+    check("色: 床材34種と標準が出て、はじめは標準", await ev('document.querySelectorAll("#floorRows [data-fl]").length === 35') && (await fl()).every((q) => q.key === "std" && q.used && q.map === undefined === false), js(await fl()));
+    await click('[data-fl="M_walnut_3"]'); const f1 = await fl(); check("色: 全部の階の床と階段が、選んだ床材になる", f1.every((q) => q.key === "M_walnut_3" && q.map === f1[0].map) && (await ev("window.__hw.stairC()")) === "#886148", js(f1));
+    await click('[data-fp="2"]'); check("色: 2P と 3P を切り替えられる", (await fl())[1].key === "M_walnut_2"); await click('[data-fl="V_oak_2"]'); check("色: ビンテージは 2P だけ", (await fl())[1].key === "V_oak_2" && await ev('document.querySelector(\'[data-fp="3"]\').disabled'));
+    await selF("3"); await click('[data-fl="R_maple_2"]'); const f2 = await fl(); check("色: 階ごとに別の床材にできる", f2[0].key === "V_oak_2" && f2[2].key === "R_maple_2" && f2[2].map !== f2[0].map, js(f2));
+    check("色: 使わなくなった床の画像は残さない", (await ev("window.__hw.floorTex()")) === 3, String(await ev("window.__hw.floorTex()")));
+    await ev('window.__hw.style("mono")'); check("色: デザインを変えても、選んだ床材は残る", (await fl())[0].key === "V_oak_2"); await ev('window.__hw.style("natural")');
+    await click("#floorSame"); check("色: 1つの階を全部と同じに戻せる", (await fl())[2].key === "V_oak_2"); await shot("11b-床材");
+    await selF("all"); await click('[data-fl="std"]'); check("色: 床を標準に戻せる", (await fl()).every((q) => q.key === "std") && (await ev("window.__hw.stairC()")) === "#b99468"); await click("#floorClose");
     // キッチン
     await tp(1.7, 5.6, 3.042, PI / 2); await waitFor('!document.querySelector("#kitBtn").hidden', 8000); await click("#kitBtn");
     const kn = async () => Object.entries((await state()).paints);
@@ -630,7 +640,7 @@ try {
   // 共有リンク
   section("共有", ["share"], async () => {
     await fresh({ loftH: 1.5, height: 150 });
-    await ev(`(() => { const p = "plan-20261223-a"; localStorage.setItem("hw.edits", JSON.stringify({ plan: p, win: { w14o0: { a: 3.5, b: 4.7, panes: [[0.5, 1.9]] }, w15o1: { del: true } }, added: [{ id: "n1", wall: 14, a: 1, b: 1.8, panes: [[1, 1.8]], name: "追加した窓" }] })); localStorage.setItem("hw.paints." + p, JSON.stringify({ "f4|*": "wood:#a67c52" })); const st = JSON.parse(localStorage.getItem("hw.settings")); localStorage.setItem("hw.settings", JSON.stringify({ ...st, doorEach: { w14o9: { c: "MB", s: "SV" } }, entShape: "L22", entColor: "HC" })); return true; })()`);
+    await ev(`(() => { const p = "plan-20261223-a"; localStorage.setItem("hw.edits", JSON.stringify({ plan: p, win: { w14o0: { a: 3.5, b: 4.7, panes: [[0.5, 1.9]] }, w15o1: { del: true } }, added: [{ id: "n1", wall: 14, a: 1, b: 1.8, panes: [[1, 1.8]], name: "追加した窓" }] })); localStorage.setItem("hw.paints." + p, JSON.stringify({ "f4|*": "wood:#a67c52" })); const st = JSON.parse(localStorage.getItem("hw.settings")); localStorage.setItem("hw.settings", JSON.stringify({ ...st, doorEach: { w14o9: { c: "MB", s: "SV" } }, entShape: "L22", entColor: "HC", floorSk: "V_oak_2", floor3: "M_syca_3" })); return true; })()`);
     await load();
     const url = await ev("window.__hw.shareUrl()"), want = (await state()).winEdits;
     check("共有: 変更した窓3か所が入ったリンクができる", keyCount(want) === 3 && url.includes("#s="), `${url.length} 文字`);
@@ -640,7 +650,7 @@ try {
     await ev(`(localStorage.clear(), localStorage.setItem("hw.edits", ${js(own)}), true)`);
     await open(url);
     const s = await state();
-    check("共有: 開いた人の画面に同じ窓・色・高さが出て、身長は変えない", js(s.winEdits.w14o0) === js(want.w14o0) && s.winEdits.w15o1.del === true && !!s.winEdits.n1 && s.paints["f4|*"] === "wood:#a67c52" && s.settings.loftH === 1.5 && s.height === 170 && s.settings.doorEach.w14o9?.s === "SV" && s.settings.entShape === "L22", js([s.winEdits, s.paints, s.settings.loftH, s.height]));
+    check("共有: 開いた人の画面に同じ窓・色・高さが出て、身長は変えない", js(s.winEdits.w14o0) === js(want.w14o0) && s.winEdits.w15o1.del === true && !!s.winEdits.n1 && s.paints["f4|*"] === "wood:#a67c52" && s.settings.loftH === 1.5 && s.height === 170 && s.settings.doorEach.w14o9?.s === "SV" && s.settings.entShape === "L22" && s.settings.floorSk === "V_oak_2" && s.settings.floor3 === "M_syca_3", js([s.winEdits, s.paints, s.settings.loftH, s.height]));
     check("共有: 変更の一覧が出る", await ev('!document.querySelector("#shareBox").hidden && document.querySelectorAll("#shareList button").length === 3'));
     await shot("13b-共有された案");
     await ev('document.querySelector("#shareList button").click()'); check("共有: 一覧を押すと窓の部屋へ移る", (await room()).startsWith("LDK"), await room());

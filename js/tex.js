@@ -227,6 +227,16 @@ function material(name, shapeKey, gen, base, cols = [], keep = false) {
   return out;
 }
 
+export const flooringCount = () => [...built.keys()].filter((k) => k.startsWith('flooring|')).length;
+/** 使わなくなった床の画像を手放す（1種類で数十MBあるため）。keep: いま使っている画像 */
+export function dropFlooring(keep) {
+  for (const [sk, e] of built) {
+    if (!sk.startsWith('flooring|')) continue;
+    for (const [ck, m] of e.maps) if (!keep.has(m)) { m.dispose(); e.maps.delete(ck); }
+    if (!e.maps.size) { e.normal.dispose(); e.orm.dispose(); built.delete(sk); }
+  }
+}
+
 // ───────────────────────── 室内 ─────────────────────────
 /** 壁紙（白い織物調のビニルクロス）。色は材料側で掛ける。天井にも使う */
 export function wallpaper() {
@@ -251,19 +261,21 @@ export function wallpaper() {
 const lateWood = (rr) => { const f = rr - Math.floor(rr); return f < 0.78 ? f * f * 1.6437 : (1 - f) * 4.5455; };
 
 /** フローリング（幅約101mm の板3列で1枚 303×1818mm。継ぎ目をずらして貼る）。base は板の色 */
-export function flooring(base = '#c9a57a') {
-  return material('flooring', '', () => {
+/** look: 床材の表情（floors.js）。p: 列の数（2 か 3）、v: 板ごとの濃淡、k: 木目の濃さ、kn: 節、sap: 白太、dk: 黒い筋、rough: つやの無さ、hand: 荒削り */
+export function flooring(base = '#c9a57a', look = null) {
+  const { p: PC = 3, v: vary = 0.11, k: K = 1, kn: KN = 0.13, sap: SAP = 0, sb: SB = 0.14, dk: DK = 0, rough: RO = 0, hand: HAND = 0 } = look || {};
+  return material('flooring', look ? JSON.stringify(look) : '', () => {
     const W = dim(2048), H = dim(1024), S = layer(W, H, 3.636, 1.818), { h, t, r, pu, pv } = S, rnd = rng(23);
     const hue = S.hue = new Float32Array(W * H);
     const fig = fbm(W, H, 4, 64, 2, 0.5, 231);                     // 木目のゆらぎ（板の長手に長い）
     const fib = fbm(W, H, 110, Math.round(H / 2.5), 1, 0.5, 232);    // 導管の細い筋
-    const NS = 18, sw = 101, L = 3636, SL = 0.5;                    // 板の列数、幅(mm)、1枚の長さ(mm)、面取りの傾き
+    const NS = 6 * PC, sw = 303 / PC, rn2 = rng(29), L = 3636, SL = 0.5;                    // 板の列数、幅(mm)、1枚の長さ(mm)、面取りの傾き
     const wS = Math.max(2.2, 1.4 * pv), wSh = Math.max(3.0, 1.9 * pv);   // 面取りの幅：板どうし／1枚どうし
     const OFF = [0, 909, 303, 1364, 606, 1212];                     // 段ごとの継ぎ目のずらし(mm)
     const cg = new Float32Array(W), cD = new Float32Array(W), cO = new Float32Array(W), ckx = new Float32Array(W);
     for (let s = 0; s < NS; s++) {
       // この列の継ぎ目を決める。1=板1枚(1818mm)の端、0=化粧の継ぎ目
-      const off = OFF[(s / 3) | 0], pos = [], typ = [], boards = [];
+      const off = OFF[(s / PC) | 0], pos = [], typ = [], boards = [];
       for (let k = 0; k < 2; k++) {
         const st = off + k * 1818; pos.push(st); typ.push(1);
         if (rnd() < 0.55) { pos.push(st + 1818 * (0.36 + 0.28 * rnd())); typ.push(0); }
@@ -277,13 +289,15 @@ export function flooring(base = '#c9a57a') {
         const B = {
           c0: cath ? 15 + 70 * rnd() : sgn > 0 ? 230 + 300 * rnd() : -130 - 300 * rnd(),   // 年輪の芯の位置（板の幅方向, mm）
           dn: (cath ? 0.1 : 0.12) + 0.06 * rnd(), wb: 0.12 + 0.2 * rnd(),                  // 年輪の細かさ、ゆらぎ
-          bt: 1 + (rnd() - 0.5) * 0.11, ct: (cath ? 0.08 : 0.09) + (cath ? 0.04 : 0.07) * rnd(), bh: (rnd() - 0.5) * 0.05,   // 板の明るさ、木目の濃さ、色味
+          bt: 1 + (rnd() - 0.5) * vary, ct: ((cath ? 0.08 : 0.09) + (cath ? 0.04 : 0.07) * rnd()) * K, bh: (rnd() - 0.5) * 0.05,   // 板の明るさ、木目の濃さ、色味
           tilt: (rnd() - 0.5) * 0.007, ox: (rnd() * W) | 0, oy: (rnd() * H) | 0, kv: 0, kR: 0, xa: Math.ceil(p0 / pu - 0.5), xb: 0,
         };
         const d0 = cath ? 10 + 30 * rnd() : 0, tp = cath ? 0.05 + 0.1 * rnd() : 0, flip = rnd() < 0.5;   // 芯までの距離が長手で変わる → 山形
         const run = (rnd() - 0.5) * 0.04, sA = 3 + 7 * rnd(), sK = (1 + 2 * rnd()) / 1000 * 6.28, ph = rnd() * 6.28;   // 木目の流れ・ゆるい蛇行
-        const knot = rnd() < 0.13, ku = len * (0.2 + 0.6 * rnd());
+        const knot = rnd() < KN, ku = len * (0.2 + 0.6 * rnd());
         B.kv = sw * (0.25 + 0.5 * rnd()); B.kR = knot ? 1 / ((5 + 5 * rnd()) ** 2) : 0;
+        // 白太は板の片側の端、黒い筋は板の途中を長手に走る
+        B.sw = rn2() < SAP ? sw * (0.12 + 0.3 * rn2()) : 0; B.sd = rn2() < 0.5; B.dw = rn2() < DK ? 1.5 + 4 * rn2() : 0; B.dv = sw * (0.2 + 0.6 * rn2());
         let xi = B.xa;
         for (; (xi + 0.5) * pu < p1; xi++) {
           const x = ((xi % W) + W) % W, a = (xi + 0.5) * pu - p0;
@@ -292,12 +306,12 @@ export function flooring(base = '#c9a57a') {
         }
         B.xb = xi; boards.push(B);
       }
-      const wl = s % 3 === 0 ? wSh : wS, wh = (s + 1) % 3 === 0 ? wSh : wS, gi = 1 / (wSh * SL);
+      const wl = s % PC === 0 ? wSh : wS, wh = (s + 1) % PC === 0 ? wSh : wS, gi = 1 / (wSh * SL);
       for (let y = Math.round(s * H / NS), y1 = Math.round((s + 1) * H / NS); y < y1; y++) {
         const dlo = (y + 0.5) * pv - s * sw, dhi = sw - dlo, row = y * W;
         let gy = 0; if (dlo < wl) gy = (wl - dlo) * SL; if (dhi < wh) gy = Math.max(gy, (wh - dhi) * SL);
         for (const B of boards) {
-          const { dn, wb, bt, ct, bh, kR } = B, cc = dlo - B.c0, ky = dlo - B.kv, tl = B.tilt * (dlo - sw / 2), jr = ((y + B.oy) % H) * W;
+          const { dn, wb, bt, ct, bh, kR, sw: sp, dw } = B, edge = B.sd ? dlo : sw - dlo, dv = dlo - B.dv, cc = dlo - B.c0, ky = dlo - B.kv, tl = B.tilt * (dlo - sw / 2), jr = ((y + B.oy) % H) * W;
           let x = ((B.xa % W) + W) % W, jx = (x + B.ox) % W;
           for (let n = B.xb - B.xa; n > 0; n--) {
             const i = row + x, j = jr + jx, f = fig[j], fb = fib[j], c = cc - cO[x], D = cD[x];
@@ -313,6 +327,9 @@ export function flooring(base = '#c9a57a') {
             h[i] = 0.035 * late - 0.05 * pore + tl - g;
             r[i] = 0.41 - 0.05 * late + 0.1 * pore + 0.035 * f + 0.3 * gn + 0.12 * core;
             hue[i] = bh + 0.02 * late;
+            if (sp) { const e = sat((sp + 14 * f + cO[x] * 0.5 - edge) * 0.35); t[i] *= 1 + SB * e; hue[i] -= 0.03 * e; }
+            if (dw) { const e = 1 - Math.abs(dv + cO[x] + 16 * f) / (dw * (1 + 1.2 * f)); if (e > 0) t[i] *= 1 - 0.5 * Math.min(1, e * 1.6); }
+            if (HAND) h[i] += 0.35 * f; r[i] += RO;
             if (++x === W) x = 0; if (++jx === W) jx = 0;
           }
         }
