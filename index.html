@@ -40,6 +40,7 @@
   #kitBox, #doorBox { font-size: 13px; } #doorRows button { font-size: 10px; } #doorBox select { flex: 1; min-width: 0; height: 38px; font-size: 14px; } #doorTabs { display: flex; gap: 4px; } #doorTabs button { width: 46px; height: 38px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-weight: 700; } #doorTabs button.on { background: var(--accent); color: #fff; }
   .kitSw.shapes button { flex: 0 0 48px; height: 118px; padding: 4px 3px 0; } .shapes svg { display: block; width: 40px; height: 92px; box-shadow: 0 0 0 1px #0002; } .shapes span { font-size: 11px; line-height: 16px; } .kitRow .shapes span { flex: none; }
   .kitSw.floors button { flex: 0 0 74px; height: 46px; padding: 2px; line-height: 1.15; } .floorHead { margin-top: 6px; font-size: 12px; font-weight: 700; } #floorRows { max-height: 21vh; overflow-y: auto; position: relative; } #floorCost { font-size: 12px; color: var(--sub); margin-top: 4px; } #floorBox select { flex: 1; min-width: 0; height: 38px; font-size: 14px; } #floorP { display: flex; gap: 4px; } #floorP button { height: 38px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 12px; font-weight: 700; } #floorP button.on { background: var(--accent); color: #fff; } #floorP button:disabled { opacity: .4; }
+  #partBox { font-size: 13px; } #partTabs { display: flex; gap: 4px; } #partTabs button { flex: 1; max-width: 80px; height: 38px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-weight: 700; } #partTabs button.on { background: var(--accent); color: #fff; } #partName { margin-top: 5px; } #partRows { max-height: 21vh; overflow-y: auto; position: relative; } #partCost { font-size: 12px; color: var(--sub); margin-top: 4px; } #partRows .note { margin: 5px 0 0; } #partRows .bad { color: #b3261e; font-weight: 700; }
   .kitRow { display: flex; align-items: center; gap: 8px; margin-top: 6px; } .kitRow span { flex: 0 0 5.2em; line-height: 1.25; } .kitRow small { display: block; color: var(--sub); font-size: 11px; }
   .kitSw { display: flex; gap: 6px; overflow-x: auto; padding: 3px; } .kitSw button { flex: 0 0 38px; height: 38px; padding: 0; border: 1px solid #b9bec3; border-radius: 8px; background: #fff; font-size: 11px; }
   .kitSw button.on { outline: 3px solid var(--accent); outline-offset: -1px; }
@@ -272,6 +273,14 @@
   <div class="row"><label style="flex:1"><input type="checkbox" id="floorStair"> 階段も2階の床の色に合わせる</label><button class="btn" id="floorSame" hidden>全部と同じに戻す</button></div>
 </div>
 
+<!-- 外壁・屋根・階段・手すり -->
+<div class="sheet" id="partBox" hidden>
+  <div class="row" style="margin-top:0"><div id="partTabs" style="flex:1"><button data-pt="ext">外壁</button><button data-pt="roof">屋根</button><button data-pt="stair">階段</button><button data-pt="rail">手すり</button></div><button class="step" id="partClose" aria-label="閉じる">×</button></div>
+  <div id="partName"></div>
+  <div id="partRows"></div>
+  <div id="partCost"></div>
+</div>
+
 <!-- キッチンの色 -->
 <div class="sheet" id="kitBox" hidden>
   <div class="row" style="margin-top:0"><label style="flex:1"><input type="checkbox" id="kitSame"> 食器棚も同じ色にする</label><button class="step" id="kitClose" aria-label="閉じる">×</button></div>
@@ -324,7 +333,7 @@
   <div id="palette"></div>
   <div class="btns">
     <label class="btn" style="display:flex;align-items:center;gap:6px">ほかの色 <input type="color" id="paintCustom" value="#7d9bb0"></label>
-    <button class="btn" id="floorHere">床材</button><button class="btn" id="doorHere">ドアの色と形</button>
+    <button class="btn" id="partHere">外壁・屋根・階段</button><button class="btn" id="floorHere">床材</button><button class="btn" id="doorHere">ドアの色と形</button>
     <button class="btn" id="paintErase">塗った色を消す</button>
     <button class="btn" id="paintFloorAll">この階の壁を全部この色に</button>
     <button class="btn warn" id="paintReset">色を全部戻す</button>
@@ -395,7 +404,7 @@
     <div class="set"><label><input type="checkbox" id="furnToggle"> 家具・家電を表示する</label></div>
     <div class="set"><label><input type="checkbox" id="stuffToggle"> 持ち物を置く（靴・服・おもちゃ・台所用品など）</label></div>
     <p class="note">持ち物は、大人2人と3歳の子ども1人の一般的な量の目安です。図面には無く、通れるかどうかの判定にも入りません。</p>
-    <div class="btns" style="margin-top:0"><button class="btn" id="doorGo">室内ドアの色と形（永大 スキスム）</button><button class="btn" id="entGo">玄関ドアの色と形（LIXIL エルムーブ2 防火戸）</button><button class="btn" id="floorGo">床材（IKUTA・朝日ウッドテック）</button><button class="btn" id="kitGo">2階 キッチンの色を変える</button><button class="btn" id="loftGo">3階 納戸のロフトベッドの高さを変える</button></div>
+    <div class="btns" style="margin-top:0"><button class="btn" id="doorGo">室内ドアの色と形（永大 スキスム）</button><button class="btn" id="entGo">玄関ドアの色と形（LIXIL エルムーブ2 防火戸）</button><button class="btn" id="extGo">外壁（KMEW）</button><button class="btn" id="roofGo">屋根（KMEW コロニアルクァッド）</button><button class="btn" id="stairGo">階段（永大産業）</button><button class="btn" id="railGo">階段の手すり（永大 マルボ21）</button><button class="btn" id="floorGo">床材（IKUTA・朝日ウッドテック）</button><button class="btn" id="kitGo">2階 キッチンの色を変える</button><button class="btn" id="loftGo">3階 納戸のロフトベッドの高さを変える</button></div>
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
     <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
     <div class="set" id="nextRow"><label><input type="checkbox" id="nextToggle"> 隣家を、下の距離に置く（仮定。外すと地図どおり）</label></div>
@@ -434,6 +443,7 @@
       <li>左の「後ろ」（PC は <kbd>V</kbd>）：自分の後ろ姿ごしに見る。部屋の中での人の大きさがわかる。もう一度押すと目線に戻る。</li>
       <li>左の「日当たり」：夏至・春分秋分・冬至と時刻を選んで、日の入り方を見る。▶ で一日の動きを再生（再生中は細い帯に縮む。「開く」で戻る）。室内は電気を消した明るさで描き、いる場所のルクスの目安も出る。いる部屋の窓に直射が当たる時間も出る。「上から」と一緒に使うと、床のどこに日が当たるかがわかる。</li>
       <li>窓や色の変更は、窓の画面の「リンクで共有」か、メニューの「メモ」の「窓と色をリンクで共有」で渡せる。</li>
+      <li>外壁・屋根・階段・手すりは、メニューの「設定」か「色」から選べる。外壁は KMEW の6つの柄、屋根は KMEW コロニアルクァッド、階段と手すりは永大産業。材料費の目安と、屋根の勾配の条件も出る。</li>
       <li>床材は、メニューの「設定」か「色」の「床材」で選べる。IKUTA の銘木フロアーラスティックとビンテージフロアーラスティック、朝日ウッドテックのライブナチュラル。全部の階まとめて、または階ごとに選び、材料費の目安も出る。</li>
       <li>ドアの色と形は、メニューの「設定」か「色」の「ドアの色と形」で選べる。室内は永大産業スキスム、玄関は LIXIL エルムーブ2 防火戸。画面のドアをタップするか、一覧から選ぶと1枚ずつ変えられる。</li>
       <li>「キッチンの色」：2階の LDK にいるときに出る。扉・天板・壁のパネルの色を選ぶ。</li>
@@ -468,6 +478,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.18.0"></script>
+<script type="module" src="js/app.js?v=0.19.0"></script>
 </body>
 </html>
