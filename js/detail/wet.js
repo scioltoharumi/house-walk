@@ -6,7 +6,7 @@
 // SPEC は LIXIL の普及グレード（キッチン シエラS、浴室 リデア、洗面 クレヴィ、トイレ アメージュ、洗濯機パン PF-6464）の
 // 公開されている寸法をもとにした仮の値（単位は m）。数値だけ直せば形が変わる。
 // document / window / canvas は使わない（node で検算するため）。影の設定は呼び出し側で行う。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.13.0';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.14.0';
 
 export const SPEC = {
   // システムキッチン I型 間口2400（壁付け）
@@ -155,6 +155,7 @@ function slab(g, shape, y0, y1, material, seg = 8) {
 function kitchen(item) {
   const { g, w, d } = frame(item);
   const S = SPEC.kitchen;
+  const part = (m, name) => { m.userData.part = name; return m; };   // 色を分けて塗る単位（door: 扉と箱、top: 天板、panel: 壁のパネル）
   const door = doorMat(item);
   const s = item.sink === 'left' ? -1 : 1;      // シンクのある側（+1=正面から見て右）
   const X = (u) => -s * (w / 2 - u);            // u = コンロ側の端からの距離 → ローカル x
@@ -170,16 +171,16 @@ function kitchen(item) {
   // 台輪・箱・天板・バックガード
   box(g, X(e), X(u3), 0, S.kickH, zB, zF - S.kickBack, M.dark);
   const zBody = zF - S.doorBack;
-  box(g, X(e), X(u3), S.kickH, yTop0, zB, zBody, M.white);
+  part(box(g, X(e), X(u3), S.kickH, yTop0, zB, zBody, M.white), 'door');
   box(g, X(e) , X(u3), S.kickH, yTop0, zBody, zBody + 0.002, M.seam);   // 扉のすき間から見える暗い面
-  box(g, -w / 2, w / 2, yTop0, H, zB, zF, M.counter, 'ワークトップ');
-  box(g, -w / 2, w / 2, H, H + 0.05, zB + S.panelT, zB + S.panelT + 0.012, M.counter);
+  part(box(g, -w / 2, w / 2, yTop0, H, zB, zF, M.counter, 'ワークトップ'), 'top');
+  part(box(g, -w / 2, w / 2, H, H + 0.05, zB + S.panelT, zB + S.panelT + 0.012, M.counter), 'top');
 
   // 引き出しの前板と取っ手（前板どうしのすき間が分割線になる）
   const zD0 = zBody + 0.002, zD1 = zBody + S.doorT;
   const gap = 0.002;
   const front = (ua, ub, ya, yb) => {
-    box(g, X(ua + gap), X(ub - gap), ya + gap, yb - gap, zD0, zD1, door);
+    part(box(g, X(ua + gap), X(ub - gap), ya + gap, yb - gap, zD0, zD1, door), 'door');
     box(g, X(ua + 0.03), X(ub - 0.03), yb - 0.035, yb - 0.023, zD1, zD1 + 0.012, M.chrome);
   };
   const yMid = S.kickH + (yTop0 - S.kickH) * 0.5;
@@ -228,8 +229,8 @@ function kitchen(item) {
   }
 
   // キッチンパネル（背面の壁。天板〜吊戸の下端。コンロ側はフードの下端まで）
-  box(g, -w / 2, w / 2, H, S.wallY0, zB, zB + S.panelT, M.white, 'キッチンパネル');
-  box(g, X(0), X(u1), S.wallY0, S.hoodY0, zB, zB + S.panelT, M.white, 'キッチンパネル');
+  part(box(g, -w / 2, w / 2, H, S.wallY0, zB, zB + S.panelT, M.white, 'キッチンパネル'), 'panel');
+  part(box(g, X(0), X(u1), S.wallY0, S.hoodY0, zB, zB + S.panelT, M.white, 'キッチンパネル'), 'panel');
 
   // レンジフード（コンロの真上。薄型の本体＋上の幕板）
   const hoodW = Math.min(S.hoodW, stoveW);
@@ -245,12 +246,12 @@ function kitchen(item) {
   // 吊戸棚（フードの横〜シンク側の端）
   const uw0 = uh1, uw1 = u3;
   const zW = zB + wallD - S.doorT;
-  box(g, X(uw0), X(uw1), S.wallY0, S.wallY1, zB, zW, M.white, '吊戸棚');
+  part(box(g, X(uw0), X(uw1), S.wallY0, S.wallY1, zB, zW, M.white, '吊戸棚'), 'door');
   box(g, X(uw0), X(uw1), S.wallY0, S.wallY1, zW, zW + 0.002, M.seam, '吊戸棚');
   const n = Math.max(1, Math.round((uw1 - uw0) / S.wallDoorW));
   const dw = (uw1 - uw0) / n;
   for (let i = 0; i < n; i++) {
-    box(g, X(uw0 + i * dw + gap), X(uw0 + (i + 1) * dw - gap), S.wallY0 + gap, S.wallY1 - gap, zW + 0.002, zW + S.doorT, door, '吊戸棚');
+    part(box(g, X(uw0 + i * dw + gap), X(uw0 + (i + 1) * dw - gap), S.wallY0 + gap, S.wallY1 - gap, zW + 0.002, zW + S.doorT, door, '吊戸棚'), 'door');
   }
   return g;
 }

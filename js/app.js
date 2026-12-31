@@ -1,18 +1,18 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.13.0';
-import { createSky, horizonColor } from './sky.js?v=0.13.0';
-import { createFx } from './fx.js?v=0.13.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.13.0';
-import { createDay, dayU, installDay } from './day.js?v=0.13.0';
+import * as TEX from './tex.js?v=0.14.0';
+import { createSky, horizonColor } from './sky.js?v=0.14.0';
+import { createFx } from './fx.js?v=0.14.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.14.0';
+import { createDay, dayU, installDay } from './day.js?v=0.14.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.13.0';
+} from './plan.js?v=0.14.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.13.0'), optional('./detail/furniture.js?v=0.13.0'), optional('./site.js?v=0.13.0'), optional('./detail/people.js?v=0.13.0'), optional('./detail/stuff.js?v=0.13.0'), optional('./detail/kit.js?v=0.13.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.14.0'), optional('./detail/furniture.js?v=0.14.0'), optional('./site.js?v=0.14.0'), optional('./detail/people.js?v=0.14.0'), optional('./detail/stuff.js?v=0.14.0'), optional('./detail/kit.js?v=0.14.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -39,7 +39,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -225,6 +225,16 @@ function matFor(color, double, outside) {
     const m = std({ ...wallSet, color: new THREE.Color(color), side: double ? THREE.DoubleSide : THREE.FrontSide });
     if (outside) out(m); else m.envMapIntensity = LIGHT.indoor;
     paintCache.set(k, m);
+  }
+  return paintCache.get(k);
+}
+/** 扉・天板など、なめらかな面の材料。'wood:#rrggbb' は木目、'steel:#rrggbb' はステンレス */
+function matPart(v) {
+  const k = 'part ' + v;
+  if (!paintCache.has(k)) {
+    const [kind, c] = v.includes(':') ? v.split(':') : ['', v];
+    const m = kind === 'wood' ? std(tx(TEX.woodgrain(c))) : std({ color: new THREE.Color(c), roughness: kind === 'steel' ? 0.35 : 0.5, metalness: kind === 'steel' ? 0.85 : 0 });
+    m.envMapIntensity = LIGHT.indoor; paintCache.set(k, m);
   }
   return paintCache.get(k);
 }
@@ -576,6 +586,14 @@ function buildThing(f, i, isFurn) {
     // いちばん広い面の材料（本体の色）だけ、色を塗れるようにする
     const main = [...area.entries()].sort((p, q) => q[1] - p[1])[0]?.[0];
     if (main) built.traverse((o) => { if (o.isMesh && o.material === main) o.userData.paintKey = (isFurn ? 'u' : 'f') + i; });
+    // 部位の印がある物（キッチン・食器棚）は、扉・天板・パネルを別々に塗れるようにする。扉は元の番号のまま
+    let parts = false; built.traverse((o) => { parts ||= !!o.userData.part; });
+    if (parts) built.traverse((o) => {
+      if (!o.isMesh) return; const p = o.userData.part;
+      if (!p) { delete o.userData.paintKey; return; }
+      o.userData.paintKey = (isFurn ? 'u' : 'f') + i + { door: '', top: 't', panel: 'p' }[p]; o.userData.smooth = true;
+      o.updateMatrix(); const q = o.position; worldUV(o.geometry, q.x, q.y, q.z);
+    });
     built.userData.lv = f.L;
     parent.add(built);
     if (f.kind === 'loft') {
@@ -667,7 +685,7 @@ function applyPaints() {
         if (c) return matFor(c, false, !!(ud.sidingFaces && ud.sidingFaces.includes(i)));
         return ud.sidingFaces && ud.sidingFaces.includes(i) ? sd : d;
       });
-    } else m.material = all ? matFor(all, ud.doubleSide) : ud.def;
+    } else m.material = all ? (ud.smooth ? matPart(all) : matFor(all, ud.doubleSide)) : ud.def;
   }
   shadowDirty = true;
 }
@@ -1091,7 +1109,7 @@ function moveStick(e) {
 }
 /** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
 function placeStick() {
-  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox'].map($).find((b) => !b.hidden);
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox'].map($).find((b) => !b.hidden);
   document.body.classList.toggle('sheet-open', !!s);
   // 横持ちのスマホでは箱が右に出るので、丸は動かさない。縦持ちでは下の切り替えボタンのぶんも上げる
   const land = matchMedia('(orientation: landscape) and (max-height: 500px)').matches, phone = matchMedia('(max-width: 520px)').matches;
@@ -1505,7 +1523,7 @@ function closeSheets() {
   if (!$('#winBox').hidden) closeWin();
 }
 function setMode(m) {
-  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); }
+  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); }
   mode = m;
   closeSheets();
   measureA = null; if (!measures.length) $('#measureText').textContent = '測りたい2点を順にタップしてください';
@@ -1643,7 +1661,7 @@ function showSun() {
 }
 function openSun(on) {
   if (on === sunOpen) return;
-  if (on) { openMorn(false); openLoft(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
+  if (on) { openMorn(false); openLoft(false); openKit(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
   sunOpen = on; sunMini = false; sunKey = '';
   $('#sunBox').hidden = !on; $('#sunBtn').classList.toggle('on', on); $('#sunBtn').setAttribute('aria-pressed', on);
   if (overhead) applyCut();   // 開いている間は壁を切らない（切ると、本当は壁で止まる光まで入る）
@@ -1895,6 +1913,48 @@ function putPerson(id) {
   buildPeople();
   return true;
 }
+/* ---------- キッチンの色 ---------- */
+const KIT = 'f' + fixtures.findIndex((f) => f.kind === 'kitchen'), KIT_SIDE = 'f' + fixtures.findIndex((f) => f.name.startsWith('キッチン横')), KIT_CUP = 'u' + furniture.findIndex((f) => f.kind === 'cupboard');
+const KIT_COLORS = {
+  door: ['扉', [['#f6f5f1', '白'], ['#cfc7ba', 'グレージュ'], ['#9a9d9f', 'グレー'], ['#2f3134', '黒'], ['#3c4a5e', '紺'], ['#8a9a85', 'くすんだ緑'], ['wood:#d0ae7e', '明るい木目'], ['wood:#a67c52', '中間の木目'], ['wood:#5f4330', '濃い木目']]],
+  top: ['天板', [['#f1eee8', '白'], ['#d8cdb9', 'ベージュ'], ['#a7a7a3', 'グレー'], ['#2e2f31', '黒'], ['steel:#c9ccd0', 'ステンレス']]],
+  panel: ['壁', [['#f7f7f5', '白'], ['#d5d7d7', '薄いグレー'], ['#cfc7ba', 'グレージュ'], ['#5a5e62', '濃いグレー'], ['#2f3134', '黒']]],
+};
+const KIT_KEY = { door: KIT + '|*', top: KIT + 't|*', panel: KIT + 'p|*' };
+let kitOpen = false;
+/** 食器棚を、キッチンの扉と天板に合わせる（外したときは標準へ戻す） */
+function matchCup() {
+  for (const [k, from] of [[KIT_CUP + '|*', KIT_KEY.door], [KIT_CUP + 't|*', KIT_KEY.top]]) { if (settings.kitSame && paints[from]) paints[k] = paints[from]; else delete paints[k]; }
+}
+function setKit(part, v) {
+  if (v) paints[KIT_KEY[part]] = v; else delete paints[KIT_KEY[part]];
+  if (part === 'door') { if (v) paints[KIT_SIDE + '|*'] = v.replace(/^.*:/, ''); else delete paints[KIT_SIDE + '|*']; }
+  if (settings.kitSame) matchCup();
+  savePaints(); applyPaints(); showKit(); invalidate();
+}
+function showKit() {
+  const box = $('#kitRows'); box.textContent = '';
+  for (const [part, [label, list]] of Object.entries(KIT_COLORS)) {
+    const now = paints[KIT_KEY[part]] || '', name = list.find(([v]) => v === now)?.[1] || (now ? 'ほかの色' : '標準'), row = el('div', { class: 'kitSw' });
+    for (const [v, n] of [['', '標準'], ...list]) {
+      const c = v.replace(/^.*:/, '');
+      row.append(el('button', { 'data-part': part, 'data-v': v, 'aria-label': `${label}：${n}`, 'aria-pressed': v === now, class: v === now ? 'on' : '', onclick: () => setKit(part, v),
+        style: !v ? '' : v.startsWith('wood') ? `background:repeating-linear-gradient(90deg,${c} 0 5px,color-mix(in srgb,${c} 82%,#000) 5px 7px)` : v.startsWith('steel') ? 'background:linear-gradient(135deg,#f1f3f5,#a9aeb4 50%,#e4e7ea)' : `background:${c}` }, v ? '' : '標準'));
+    }
+    box.append(el('div', { class: 'kitRow' }, el('span', {}, el('b', {}, label), el('small', {}, name)), row));
+  }
+  $('#kitSame').checked = settings.kitSame;
+}
+function openKit(on) {
+  if (on === kitOpen) return;
+  if (on) { openSun(false); openMorn(false); openLoft(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
+  kitOpen = on; $('#kitBox').hidden = !on; $('#kitBtn').classList.toggle('on', on); $('#kitBtn').setAttribute('aria-pressed', on); placeStick();
+}
+$('#kitBtn').addEventListener('click', () => openKit(!kitOpen));
+$('#kitClose').addEventListener('click', () => openKit(false));
+$('#kitSame').addEventListener('change', (e) => { settings.kitSame = e.target.checked; saveSettings(); matchCup(); savePaints(); applyPaints(); invalidate(); });
+$('#kitGo').addEventListener('click', () => { if (overhead) setOverhead(false); $('#panel').hidden = true; tp(1.62, 7.5, FL[1], 0.68, -0.38); updateHud(); openKit(true); });
+
 /* ---------- 納戸のロフトベッド ---------- */
 const loftI = furniture.findIndex((f) => f.kind === 'loft'), LOFT = furniture[loftI];
 let loftOpen = false, loftUp = false;   // 高さの画面を開いているか、上に乗っているか
@@ -1973,7 +2033,7 @@ const mornClock = (t) => hhmm(settings.up1 + t / 3600);
 function openMorn(on) {
   if (on === !!morn) return;
   if (on) {
-    openSun(false); openLoft(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
+    openSun(false); openLoft(false); openKit(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
     const st = { x: 2.6, z: -2.6, f: 0 };
     try {
       const m = { t: 0, play: false, mini: false, follow: 'a', lamp: false, hour: settings.hour, third: settings.third, sunT: -1, wall: 0 };
@@ -2303,6 +2363,7 @@ function frame(now) {
 function updateHud() {
   const name = roomName();
   $('#room').textContent = name;
+  const ik = name.startsWith('LDK'); $('#kitBtn').hidden = !ik; if (!ik && kitOpen) openKit(false);
   const iv = inVault(); $('#loftBtn').hidden = !iv; if (!iv && loftOpen) openLoft(false);
   if (loftUp && player.feet < loftSeat().y - 0.3) { loftUp = false; eyeOver = null; if (loftOpen) showLoft(); }
   const L = levelOf(player.feet), outside = name === '外';
@@ -2312,7 +2373,7 @@ function updateHud() {
   if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen) showLux();
   drawMap();
   const r = canvas.getBoundingClientRect();
-  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox'].some((q) => !$(q).hidden);
+  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox'].some((q) => !$(q).hidden);
   const hit = quiet ? null : pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
   if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
@@ -2334,7 +2395,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.13.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.14.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');

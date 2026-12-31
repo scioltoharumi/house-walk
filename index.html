@@ -25,16 +25,20 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .modes { display: flex; overflow: hidden; margin-left: auto; }
   .modes button { border: 0; background: transparent; padding: 0 12px; min-width: 48px; height: 44px; white-space: nowrap; }
-  .modes button.on, .spots button.on, #overBtn.on, #backBtn.on, #sunBtn.on, #sunSeason button.on, #mornBtn.on, #mornWho button.on, #loftBtn.on { background: var(--accent); color: #fff; }
+  .modes button.on, .spots button.on, #overBtn.on, #backBtn.on, #sunBtn.on, #sunSeason button.on, #mornBtn.on, #mornWho button.on, #loftBtn.on, #kitBtn.on { background: var(--accent); color: #fff; }
   #menuBtn { border: 0; padding: 0 12px; height: 44px; font-weight: 600; white-space: nowrap; flex: none; }
   .spots { position: fixed; left: calc(8px + var(--sl)); top: calc(60px + var(--st)); display: flex; flex-direction: column; overflow: hidden; }
   .spots button { border: 0; background: transparent; width: 48px; height: 44px; font-weight: 600; }
   .spots button + button { border-top: 1px solid var(--line); }
-  #overBtn, #backBtn, #sunBtn, #mornBtn, #loftBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
+  #overBtn, #backBtn, #sunBtn, #mornBtn, #loftBtn, #kitBtn { position: fixed; left: calc(8px + var(--sl)); top: calc(246px + var(--st)); width: 48px; height: 44px;
     border: 0; font-weight: 600; font-size: 13px; padding: 0; }
   #backBtn { top: calc(298px + var(--st)); }
   #sunBtn { top: calc(350px + var(--st)); font-size: 11px; }
-  #loftBtn { top: calc(110px + var(--st)); left: calc(64px + var(--sl)); line-height: 1.15; font-size: 11px; }
+  #kitBox { font-size: 13px; }
+  .kitRow { display: flex; align-items: center; gap: 8px; margin-top: 6px; } .kitRow span { flex: 0 0 5.2em; line-height: 1.25; } .kitRow small { display: block; color: var(--sub); font-size: 11px; }
+  .kitSw { display: flex; gap: 6px; overflow-x: auto; padding: 3px; } .kitSw button { flex: 0 0 38px; height: 38px; padding: 0; border: 1px solid #b9bec3; border-radius: 8px; background: #fff; font-size: 11px; }
+  .kitSw button.on { outline: 3px solid var(--accent); outline-offset: -1px; }
+  #loftBtn, #kitBtn { top: calc(110px + var(--st)); left: calc(64px + var(--sl)); line-height: 1.15; font-size: 11px; }
   #loftBox { font-size: 13px; line-height: 1.55; }
   #loftBox .row:first-of-type { margin-top: 0; }
   #loftOut { font-size: 17px; font-weight: 700; min-width: 3.6em; }
@@ -170,7 +174,7 @@
   }
   /* スマホの横持ち：下から出る箱は右に寄せ、歩くための丸は階のボタンの右へ */
   @media (max-height: 620px) { #stick { left: calc(72px + var(--sl)); } #overCtl { left: calc(64px + var(--sl)); } }
-  @media (max-height: 420px) { #mornBtn { left: calc(120px + var(--sl)); } #loftBtn { left: calc(176px + var(--sl)); top: calc(60px + var(--st)); } #sunBtn { left: calc(64px + var(--sl)); top: calc(60px + var(--st)); } }
+  @media (max-height: 420px) { #mornBtn { left: calc(120px + var(--sl)); } #loftBtn, #kitBtn { left: calc(176px + var(--sl)); top: calc(60px + var(--st)); } #sunBtn { left: calc(64px + var(--sl)); top: calc(60px + var(--st)); } }
   @media (orientation: landscape) and (max-height: 500px) {
     .sheet { left: auto; right: calc(8px + var(--sr)); transform: none; width: 320px; bottom: calc(8px + var(--sb)); max-height: calc(100dvh - 64px); overflow-y: auto; }
     body.sheet-open #map { display: none; }
@@ -204,6 +208,7 @@
 <button id="overBtn" class="chip" aria-label="上から見る" aria-pressed="false">上から</button>
 <button id="backBtn" class="chip" aria-label="自分の後ろから見る" aria-pressed="false">後ろ</button>
 <button id="sunBtn" class="chip" aria-label="日当たりを見る" aria-pressed="false">日当たり</button>
+<button id="kitBtn" class="chip" aria-label="キッチンの色を変える" aria-pressed="false" hidden>キッチン<br>の色</button>
 <button id="loftBtn" class="chip" aria-label="ロフトベッドの高さを変える" aria-pressed="false" hidden>ベッド<br>高さ</button>
 <button id="mornBtn" class="chip" aria-label="朝の動きを見る" aria-pressed="false">朝の<br>動き</button>
 <canvas id="map" class="chip"></canvas>
@@ -235,6 +240,12 @@
 <div class="sheet" id="measureBox" hidden>
   <h3 id="measureText">測りたい2点を順にタップしてください</h3>
   <div class="btns"><button class="btn" id="measureClear">計測の線を消す</button></div>
+</div>
+
+<!-- キッチンの色 -->
+<div class="sheet" id="kitBox" hidden>
+  <div class="row" style="margin-top:0"><label style="flex:1"><input type="checkbox" id="kitSame"> 食器棚も同じ色にする</label><button class="step" id="kitClose" aria-label="閉じる">×</button></div>
+  <div id="kitRows"></div>
 </div>
 
 <!-- ロフトベッドの高さ -->
@@ -350,7 +361,7 @@
     <div class="set"><label><input type="checkbox" id="furnToggle"> 家具・家電を表示する</label></div>
     <div class="set"><label><input type="checkbox" id="stuffToggle"> 持ち物を置く（靴・服・おもちゃ・台所用品など）</label></div>
     <p class="note">持ち物は、大人2人と3歳の子ども1人の一般的な量の目安です。図面には無く、通れるかどうかの判定にも入りません。</p>
-    <div class="btns" style="margin-top:0"><button class="btn" id="loftGo">3階 納戸のロフトベッドの高さを変える</button></div>
+    <div class="btns" style="margin-top:0"><button class="btn" id="kitGo">2階 キッチンの色を変える</button><button class="btn" id="loftGo">3階 納戸のロフトベッドの高さを変える</button></div>
     <div class="set"><label><input type="checkbox" id="doorToggle"> ドアを開けたままにする</label></div>
     <div class="set" id="aroundRow"><label><input type="checkbox" id="aroundToggle"> 周辺の建物と道路を表示する</label></div>
     <div class="set" id="nextRow"><label><input type="checkbox" id="nextToggle"> 隣家を、下の距離に置く（仮定。外すと地図どおり）</label></div>
@@ -388,6 +399,7 @@
       <li>左の「上から」：天井を外して上から見る。指1本（PC はドラッグ）で動かす。2本指でつまんで拡大、ひねって回す（PC はホイールで拡大、右ドラッグで回す・傾ける）。左下のボタンで、回す・真上から見る・壁の高さを変える・全体を映す。床をタップすると人がそこへ移動し、「中へ」を押すとその場所に立つ。</li>
       <li>左の「後ろ」（PC は <kbd>V</kbd>）：自分の後ろ姿ごしに見る。部屋の中での人の大きさがわかる。もう一度押すと目線に戻る。</li>
       <li>左の「日当たり」：夏至・春分秋分・冬至と時刻を選んで、日の入り方を見る。▶ で一日の動きを再生（再生中は細い帯に縮む。「開く」で戻る）。室内は電気を消した明るさで描き、いる場所のルクスの目安も出る。いる部屋の窓に直射が当たる時間も出る。「上から」と一緒に使うと、床のどこに日が当たるかがわかる。</li>
+      <li>「キッチンの色」：2階の LDK にいるときに出る。扉・天板・壁のパネルの色を選ぶ。</li>
       <li>「ベッド高さ」：3階の納戸にいるときに出る。ロフトベッドの高さを変えて、上と下の空きを確かめる。</li>
       <li>「朝の動き」：大人2人と3歳の子どもが、起きてから出かけるまでを再生する。名前を押すとその人を追う。「中へ」「後ろ」で、その人の目線や後ろ姿に切り替わる。</li>
       <li>ドアは近づくと開く。</li>
@@ -419,6 +431,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.13.0"></script>
+<script type="module" src="js/app.js?v=0.14.0"></script>
 </body>
 </html>

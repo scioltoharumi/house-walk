@@ -2,7 +2,7 @@
 // build(item) が THREE.Group を返す（知らない kind は null）。
 // 座標の約束は kit.js の冒頭を参照（原点=占有範囲の中心の床、+z=正面、背面=-d/2）。
 // 寸法はすべて w（幅）, d（奥行）, h（高さ）から割り出し、占有範囲の外に出さない。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.13.0';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.14.0';
 
 // ---- 共通の小道具 ----------------------------------------------------------
 
@@ -275,6 +275,7 @@ export const builders = {
     box(g, -hw + t, hw - t, cT, uB, -d / 2, -d / 2 + 0.01, c);                              // 中段の背板
     box(g, -hw, hw, uB, h, -d / 2, zu, c);                                                  // 上の棚
     doorRow(g, -hw, hw, uB, h, zu, 3, c, uB + 0.12, 0.12);
+    g.traverse((o) => { if (o.isMesh) o.userData.part = o.material === c ? 'door' : o.material === M.counter ? 'top' : undefined; });   // 色を分けて塗る単位
     return g;
   },
 
