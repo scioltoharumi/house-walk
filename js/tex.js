@@ -227,11 +227,11 @@ function material(name, shapeKey, gen, base, cols = [], keep = false) {
   return out;
 }
 
-export const flooringCount = () => [...built.keys()].filter((k) => k.startsWith('flooring|')).length;
+export const flooringCount = (name = 'flooring') => [...built.keys()].filter((k) => k.startsWith(name + '|')).length;
 /** 使わなくなった床の画像を手放す（1種類で数十MBあるため）。keep: いま使っている画像 */
-export function dropFlooring(keep) {
+export function dropFlooring(keep, name = 'flooring') {
   for (const [sk, e] of built) {
-    if (!sk.startsWith('flooring|')) continue;
+    if (!sk.startsWith(name + '|')) continue;
     for (const [ck, m] of e.maps) if (!keep.has(m)) { m.dispose(); e.maps.delete(ck); }
     if (!e.maps.size) { e.normal.dispose(); e.orm.dispose(); built.delete(sk); }
   }
@@ -522,6 +522,88 @@ export function roofing(base = '#55595f', axis = 'u') {
       m[i] = 0.45;
     }
     S.gain = 2;
+    return S;
+  }, rgb(base));
+}
+
+/**
+ * KMEW の外壁材（15mm・455×3,030mm の板）。pat: stable=小割りタイル、orden=縦の細い石、bastia=大小の石、wood=板張り、cement=平らなセメント、plaster=リシン調。
+ * 寸法は公式の見本から読み取った目安。1枚の画像は 3.03×0.91m（板2段ぶん）
+ */
+export function sidingKmew(base, pat) {
+  return material('kmew', pat, () => {
+    const flat = pat === 'cement' || pat === 'plaster', W = dim(2048), H = dim(flat ? 768 : 640), S = layer(W, H, 3.03, 0.91), { h, t, r, pu, pv } = S, rnd = rng(610 + pat.length * 7 + pat.charCodeAt(0));
+    const fine = fbm(W, H, W >> 2, H >> 2, 1, 0.5, 601), low = fbm(W, H, 5, 2, 3, 0.5, 602);
+    const put = (i, z, tone, ro) => { h[i] = z; t[i] = tone; r[i] = ro; };
+    /** 1段ぶん（y0〜y1 mm）を、縦の目地 xs（mm）で割った石で埋める。g: 目地の半幅、dep: 目地の深さ、face(i, 石の番号): [高さ, 明るさ] */
+    let id = 0;
+    const row = (y0, y1, xs, g, dep, vary, face) => {
+      const n = xs.length, tone = xs.map(() => 1 + (rnd() - 0.5) * vary), up = xs.map(() => (rnd() - 0.5) * dep * 0.35), idc = id; id += n;
+      const kOf = new Int16Array(W), dx = new Float32Array(W);
+      for (let x = 0; x < W; x++) {
+        const p = (x + 0.5) * pu; let k = n - 1; while (k >= 0 && xs[k] > p) k--; if (k < 0) k = n - 1;
+        const a = xs[k], b = k + 1 < n ? xs[k + 1] : xs[0] + 3030, q = p < a ? p + 3030 : p; kOf[x] = k; dx[x] = Math.min(q - a, b - q);
+      }
+      for (let y = Math.max(0, Math.floor(y0 / pv)); y < Math.min(H, Math.ceil(y1 / pv)); y++) {
+        const p = (y + 0.5) * pv; if (p < y0 || p >= y1) continue;
+        const dy = Math.min(p - y0, y1 - p);
+        for (let x = 0, i = y * W; x < W; x++, i++) {
+          const k = kOf[x], d = Math.min(n > 1 ? dx[x] : 1e9, dy), m = sat(0.5 - (d - g) / Math.max(pu, pv, 1.2)), bev = sat((d - g) / 4), f = face(i, idc + k);
+          put(i, (f[0] + up[k] - (1 - bev) * (1 - bev) * 0.8) * (1 - m) - dep * m, tone[k] * f[1] * (0.93 + 0.07 * bev) * (1 - m) + 0.6 * m, 0.86 + 0.08 * m);
+        }
+      }
+    };
+    const span = (lo, hi, off) => { const xs = []; let x = off; for (;;) { const w = lo + (hi - lo) * rnd(); if (x + w > 3030 + off - lo * 0.6) break; xs.push(x); x += w; } xs.push(x); return xs.map((v) => v % 3030).sort((a, b) => a - b).filter((v, i, a) => !i || v - a[i - 1] > lo * 0.5); };
+    if (pat === 'stable') {
+      const pit = fbm(W, H, 150, 60, 2, 0.6, 611), rh = 455 / 15, xs = Array.from({ length: 20 }, (_, i) => i * 151.5 + 75);
+      for (let k = 0; k < 30; k++) row(k * rh, (k + 1) * rh, xs, 2.4, 3.2, 0.1, (i) => { const v = pit[i], q = v < -0.45 ? -0.45 - v : 0; return [0.5 * v - 2.2 * q, 1 - 0.55 * q + 0.03 * fine[i]]; });
+    } else if (pat === 'orden') {
+      const rock = fbm(W, H, 46, 16, 4, 0.62, 621), rh = 455 / 4;
+      for (let k = 0; k < 8; k++) row(k * rh, (k + 1) * rh, span(15, 34, 30 * rnd()), 1.5, 3.4, 0.14, (i) => { const v = rock[i]; return [1.5 * v, 1 + 0.07 * v + 0.04 * fine[i]]; });
+    } else if (pat === 'bastia') {
+      const pit = fbm(W, H, 110, 34, 3, 0.62, 631), sh = fbm(W, H, 26, 8, 3, 0.5, 632);
+      const f = (i) => { const v = pit[i], q = v < -0.4 ? -0.4 - v : 0; return [0.5 * v - 3 * q, 1 - 0.9 * q + 0.05 * sh[i] + 0.03 * fine[i]]; };
+      for (const y0 of [0, 227.5, 455, 682.5]) { row(y0, y0 + 166.9, span(190, 310, 200 * rnd()), 1.4, 2.6, 0.08, f); row(y0 + 166.9, y0 + 197.2, span(150, 260, 150 * rnd()), 1.4, 2.6, 0.16, f); row(y0 + 197.2, y0 + 227.5, span(150, 260, 150 * rnd()), 1.4, 2.6, 0.16, f); }
+    } else if (pat === 'wood') {
+      const fig = fbm(W, H, 5, 40, 2, 0.5, 641), fib = fbm(W, H, 90, Math.round(H / 2.5), 1, 0.5, 642), rh = 455 / 4, at = [];
+      const face = (i, k) => {
+        const q = at[k] || (at[k] = [rnd() * 400, 0.05 + 0.04 * rnd(), (rnd() * W) | 0]), y = (i / W) | 0, x = i - y * W, j = y * W + (x + q[2]) % W, c = (y * pv) % rh - rh * 0.5 + 0.12 * (q[0] - 200);
+        const la = lateWood(Math.sqrt(c * c + 900 + 60 * Math.sin((x + q[2]) / W * 6.2831853 * 3) * 12) * (q[1] + 0.06) + fig[j] * 0.55), p = fib[j] < -0.2 ? -0.2 - fib[j] : 0;
+        return [-0.9 * la - 0.7 * p, 1 - 0.2 * la - 0.22 * p + 0.05 * fig[j]];
+      };
+      for (let k = 0; k < 8; k++) { const o = rnd() * 1515; row(k * rh, (k + 1) * rh, [o, o + 1515 + (rnd() - 0.5) * 300].map((v) => v % 3030).sort((a, b) => a - b), 1.6, 3.4, 0.1, face); }
+    } else {
+      const pl = pat === 'plaster', gr = pl ? fbm(W, H, 330, 104, 2, 0.6, 651) : fbm(W, H, 70, 22, 4, 0.55, 652), cl = fbm(W, H, 9, 4, 4, 0.55, 653);
+      for (let i = 0; i < h.length; i++) { const v = gr[i]; if (pl) put(i, 1.3 * v + 0.2 * cl[i], 1 + 0.05 * v + 0.015 * cl[i], 0.92); else put(i, 0.12 * v + 0.2 * cl[i], 1 + 0.02 * v + 0.03 * cl[i] + 0.01 * fine[i], 0.86); }
+      if (!pl) for (let k = 0; k < 170; k++) { const a = Math.max(0.8, (1.5 + 4 * rnd() * rnd()) / pu); blob(S, rnd() * W, rnd() * H, a * (1 + rnd()), Math.max(0.8, a * pu / pv * 0.7), (rnd() - 0.5) * 0.5, (i, q) => { h[i] -= 1.6 * (1 - q); t[i] *= 0.62 + 0.38 * q; }); }
+      // 板どうしの継ぎ目：横は 455mm ごと、縦は 3,030mm ごと（段で半分ずらす）
+      for (let y = 0, i = 0; y < H; y++) { const p = (y + 0.5) * pv, dy = Math.min(p % 455, 455 - p % 455), o = p < 455 ? 0 : 1515; for (let x = 0; x < W; x++, i++) { const u = Math.abs((x + 0.5) * pu - o), d = Math.min(dy, u, 3030 - u), m = sat(0.5 - (d - 1.8) / Math.max(pu, pv, 1.2)); if (m > 0) { h[i] = h[i] * (1 - m) - 2.6 * m; t[i] *= 1 - 0.38 * m; } } }
+    }
+    for (let i = 0; i < h.length; i++) t[i] *= 1 + 0.012 * low[i];
+    S.gain = 1.5;
+    normTone(S);
+    return S;
+  }, rgb(base));
+}
+
+/** 屋根のスレート（コロニアルクァッド。見える大きさ 910×182mm、段ごとに半分ずらす）。v は軒から棟へ上る向き */
+export function slate(base) {
+  return material('slate', '', () => {
+    const W = dim(1024), S = layer(W, W, 1.82, 1.456), { h, t, r, pu, pv } = S, rnd = rng(701);
+    const gr = fbm(W, W, 170, 26, 3, 0.55, 702), low = fbm(W, W, 4, 4, 3, 0.5, 703), fine = fbm(W, W, W >> 2, W >> 2, 1, 0.5, 704);
+    const tn = Array.from({ length: 16 }, () => 1 + (rnd() - 0.5) * 0.09), dz = Array.from({ length: 16 }, () => (rnd() - 0.5) * 7), tl = Array.from({ length: 16 }, () => (rnd() - 0.5) * 6);
+    for (let y = 0, i = 0; y < W; y++) for (let x = 0; x < W; x++, i++) {
+      const p = (y + 0.5) * pv, u = (x + 0.5) * pu; let c = Math.floor(p / 182), k = 0, e = 0;
+      // 下の端の線は、板ごとに少しだけ上下・傾きがある
+      const cell = (c) => { const q = (u + (c & 1 ? 455 : 0)) % 1820; k = (c & 7) * 2 + (q >= 910 ? 1 : 0); e = q % 910; return dz[k] + tl[k] * (e / 910 - 0.5); };
+      let o = cell(c), v = p - c * 182 - o; if (v < 0) { c = (c + 7) & 7; o = cell(c); v = p - (Math.floor(p / 182) - 1) * 182 - o; }
+      const gap = sat(1.6 - Math.min(e, 910 - e) / Math.max(pu, 1.2)), sh = sat(1 - v / Math.max(5, 2 * pv));
+      h[i] = 5.2 * (1 - v / 190) + 0.45 * gr[i] - 2.5 * gap - 3 * sh;
+      t[i] = tn[k] * (1 + 0.06 * gr[i] + 0.02 * low[i] + 0.03 * fine[i]) * (1 - 0.35 * gap) * (1 - 0.5 * sh);
+      r[i] = 0.72 + 0.06 * gr[i];
+    }
+    S.gain = 1;
+    normTone(S);
     return S;
   }, rgb(base));
 }
