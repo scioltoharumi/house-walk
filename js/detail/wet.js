@@ -6,7 +6,7 @@
 // SPEC は LIXIL の普及グレード（キッチン シエラS、浴室 リデア、洗面 クレヴィ、トイレ アメージュ、洗濯機パン PF-6464）の
 // 公開されている寸法をもとにした仮の値（単位は m）。数値だけ直せば形が変わる。
 // document / window / canvas は使わない（node で検算するため）。影の設定は呼び出し側で行う。
-import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.20.1';
+import { THREE, frame, box, cyl, mesh, mat, M } from './kit.js?v=0.21.0';
 
 export const SPEC = {
   // システムキッチン I型 間口2400（壁付け）

@@ -607,11 +607,12 @@ try {
     await click('[data-sk="std"]'); check("色: 標準に戻せる", (await dp(d1)).c === "std" && (await ev("window.__hw.ent()")) === null); await click("#doorClose");
     // 床材
     await setMode("paint"); await click("#floorHere"); const fl = () => ev("window.__hw.floors()"), selF = (i) => ev(`(() => { const e = document.querySelector("#floorSel"); e.value = ${js(i)}; e.dispatchEvent(new Event("change")); return true; })()`);
-    check("色: 床材34種と標準が出て、はじめは標準", await ev('document.querySelectorAll("#floorRows [data-fl]").length === 35') && (await fl()).every((q) => q.key === "std" && q.used && q.map === undefined === false), js(await fl()));
+    check("色: 床材43種と標準が出て、はじめは標準", await ev('document.querySelectorAll("#floorRows [data-fl]").length === 44') && (await fl()).every((q) => q.key === "std" && q.used && q.map === undefined === false), js(await fl()));
     await click('[data-fl="M_walnut_3"]'); const f1 = await fl(); check("色: 全部の階の床と階段が、選んだ床材になる", f1.every((q) => q.key === "M_walnut_3" && q.map === f1[0].map) && (await ev("window.__hw.stairC()")) === "#886148", js(f1));
     await click('[data-fp="2"]'); check("色: 2P と 3P を切り替えられる", (await fl())[1].key === "M_walnut_2"); await click('[data-fl="V_oak_2"]'); check("色: ビンテージは 2P だけ", (await fl())[1].key === "V_oak_2" && await ev('document.querySelector(\'[data-fp="3"]\').disabled'));
     await selF("3"); await click('[data-fl="R_maple_2"]'); const f2 = await fl(); check("色: 階ごとに別の床材にできる", f2[0].key === "V_oak_2" && f2[2].key === "R_maple_2" && f2[2].map !== f2[0].map, js(f2));
     check("色: 使わなくなった床の画像は残さない", (await ev("window.__hw.floorTex()")) === 3, String(await ev("window.__hw.floorTex()")));
+    await selF("3"); for (const k of ["Q_oak_2", "H_teak_2", "G_walnut_2"]) { await click(`[data-fl="${k}"]`); const g = await fl(), nm = await ev('document.querySelector("#floorName").textContent'); check("色: 柄物の床を選べる " + k, g[2].key === k && g[2].map !== g[0].map && !/2P/.test(nm), nm); }
     await ev('window.__hw.style("mono")'); check("色: デザインを変えても、選んだ床材は残る", (await fl())[0].key === "V_oak_2"); await ev('window.__hw.style("natural")');
     await click("#floorSame"); check("色: 1つの階を全部と同じに戻せる", (await fl())[2].key === "V_oak_2"); await shot("11b-床材");
     await selF("all"); await click('[data-fl="std"]'); check("色: 床を標準に戻せる", (await fl()).every((q) => q.key === "std") && (await ev("window.__hw.stairC()")) === "#b99468"); await click("#floorClose");

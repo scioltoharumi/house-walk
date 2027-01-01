@@ -260,9 +260,54 @@ export function wallpaper() {
 /** 木目の濃淡。rr は年輪の番号（小数つき）。0=春の明るい材、1=夏の濃い筋 */
 const lateWood = (rr) => { const f = rr - Math.floor(rr); return f < 0.78 ? f * f * 1.6437 : (1 - f) * 4.5455; };
 
+/** 柄物の床（フレンチヘリンボーン・パーケット）。公式の寸法図の割り付けで、木片ごとに木目の向きを変える */
+function patterned(base, look) {
+  const { pat, v: vary, k: K, kn: KN, sap: SAP = 0, sb: SB = 0.14, dk: DK = 0, rough: RO = 0, hand: HAND = 0 } = look;
+  return material('flooring', JSON.stringify(look), () => {
+    const W = dim(2048), H = dim(1024), S = layer(W, H, 3.636, 1.818), { h, t, r, pu, pv } = S, rnd = rng(41), hue = S.hue = new Float32Array(W * H);
+    const fig = fbm(W, H, 4, 64, 2, 0.5, 231), fib = fbm(W, H, 110, Math.round(H / 2.5), 1, 0.5, 232), iu = 1 / pu, iv = 1 / pv, Q = Math.SQRT1_2;
+    const pieces = new Map(), wd = Math.max(2.4, 1.5 * pv);      // wd: 面取りの幅(mm)
+    const piece = (id, len, w) => {
+      let B = pieces.get(id); if (B) return B;
+      const cath = rnd() < 0.3;
+      B = { c0: cath ? w * (0.2 + 0.6 * rnd()) : (rnd() < 0.5 ? w + 130 + 300 * rnd() : -130 - 300 * rnd()), D: cath ? 12 + 25 * rnd() : 0, tp: cath ? 0.04 + 0.08 * rnd() : 0, dn: 0.11 + 0.06 * rnd(), wb: 0.12 + 0.2 * rnd(),
+        bt: 1 + (rnd() - 0.5) * (vary + 0.08) * 1.3, ct: (0.09 + 0.06 * rnd()) * K, bh: (rnd() - 0.5) * 0.05, ox: (rnd() * W) | 0, oy: (rnd() * H) | 0, run: (rnd() - 0.5) * 0.05,
+        kR: rnd() < KN ? 1 / (4 + 5 * rnd()) ** 2 : 0, ka: len * (0.15 + 0.7 * rnd()), kc: w * (0.25 + 0.5 * rnd()), sw: rnd() < SAP * 1.5 ? w * (0.12 + 0.3 * rnd()) : 0, dw: rnd() < DK ? 1.5 + 3 * rnd() : 0, dv: w * (0.2 + 0.6 * rnd()) };
+      pieces.set(id, B); return B;
+    };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) * pu, v = (y + 0.5) * pv; let a, c, d, B;       // a: 木片の長手、c: 幅方向、d: 木片の端までの距離
+      if (pat === 'hb') {
+        const k = Math.min(5, (v / 303) | 0), vv = v - k * 303, s = u + (k & 1 ? vv : 303 - vv), i = Math.floor(s / 151.5), e = s - i * 151.5;
+        a = (k & 1 ? vv : 303 - vv) / Q; c = e * Q; d = Math.min(c, 107.13 - c, vv, 303 - vv);
+        B = piece(k * 100 + i % 24, 428, 107);
+      } else {
+        const mu = (u / 606) | 0, mv = (v / 606) | 0, x0 = u - mu * 606, y0 = v - mv * 606, R = x0 > 303, Y = y0 > 303, p = R ? 606 - x0 : x0, q = Y ? 606 - y0 : y0, m = p + q, id = (mu * 10 + mv) * 20 + (R ? 1 : 0) + (Y ? 2 : 0);
+        const mid = Math.min(303 - p, 303 - q);
+        if (m > 398) { const up = Y ? 0 : 1, lo = q < 222; a = x0; c = lo ? q - 95 : q - 222; d = Math.min((m - 398) * Q, 303 - q, Math.abs(q - 222)); B = piece((mu * 10 + mv) * 20 + 8 + up * 2 + (lo ? 1 : 0), 606, 90); }   // 中央
+        else if (m > 303) { a = (p - q + 303) * Q; c = (m - 303) * Q; d = Math.min(c, (398 - m) * Q, mid); B = piece(id + 4, 428, 67); }   // ひし形の帯
+        else if (q < 52 && q <= p) { a = x0; c = q; d = Math.min(q, 52 - q, (p - q) * Q, (303 - m) * Q); B = piece(id + 12, 303, 52); }   // 横の枠
+        else if (p < 52) { a = y0; c = p; d = Math.min(p, 52 - p, (q - p) * Q, (303 - m) * Q); B = piece(id + 16, 303, 52); }   // 縦の枠
+        else { a = (p - q + 303) * Q; c = (303 - m) * Q; d = Math.min(p - 52, q - 52, c); B = piece(id + 400000, 280, 140); }   // 角の三角
+      }
+      const i = y * W + x, j = (((c * iv + B.oy) | 0) % H) * W + ((a * iu + B.ox) | 0) % W, f = fig[j], fb = fib[j], cc = c - B.c0 - B.run * a - 5 * f, D = B.D + B.tp * a;
+      let rr = Math.sqrt(cc * cc + D * D) * B.dn + f * B.wb, core = 0;
+      if (B.kR) { const kx = (a - B.ka) * 0.4, ky = c - B.kc, z = (kx * kx + ky * ky) * B.kR; if (z < 9) { const e = Math.exp(-z); rr += 2.4 * e; core = e * e * e; } }
+      const late = lateWood(rr), gn = d < wd ? 1 - Math.max(0, d) / wd : 0, pore = fb < 0 ? -fb : 0;
+      t[i] = B.bt * (1 - B.ct * late - 0.07 * pore + 0.02 * fb + 0.04 * f) * (1 - 0.42 * core) * (1 - 0.42 * gn);
+      h[i] = 0.035 * late - 0.05 * pore - gn * wd * 0.5 + (HAND ? 0.3 * f : 0);
+      r[i] = 0.41 - 0.05 * late + 0.1 * pore + 0.035 * f + 0.3 * gn + 0.12 * core + RO; hue[i] = B.bh + 0.02 * late;
+      if (B.sw) { const e = sat((B.sw + 12 * f - c) * 0.35); t[i] *= 1 + SB * e; hue[i] -= 0.03 * e; }
+      if (B.dw) { const e = 1 - Math.abs(c - B.dv + 14 * f) / B.dw; if (e > 0) t[i] *= 1 - 0.45 * Math.min(1, e * 1.6); }
+    }
+    S.gain = 3; normTone(S); return S;
+  }, rgb(base));
+}
+
 /** フローリング（幅約101mm の板3列で1枚 303×1818mm。継ぎ目をずらして貼る）。base は板の色 */
 /** look: 床材の表情（floors.js）。p: 列の数（2 か 3）、v: 板ごとの濃淡、k: 木目の濃さ、kn: 節、sap: 白太、dk: 黒い筋、rough: つやの無さ、hand: 荒削り */
 export function flooring(base = '#c9a57a', look = null) {
+  if (look?.pat) return patterned(base, look);
   const { p: PC = 3, v: vary = 0.11, k: K = 1, kn: KN = 0.13, sap: SAP = 0, sb: SB = 0.14, dk: DK = 0, rough: RO = 0, hand: HAND = 0 } = look || {};
   return material('flooring', look ? JSON.stringify(look) : '', () => {
     const W = dim(2048), H = dim(1024), S = layer(W, H, 3.636, 1.818), { h, t, r, pu, pv } = S, rnd = rng(23);
