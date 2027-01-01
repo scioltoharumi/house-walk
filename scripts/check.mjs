@@ -324,8 +324,8 @@ try {
     await fresh();
     await tp(2.0, 4.25, 5.853); const e1 = await walkTo(1.2, 4.25);
     check("書斎: 東側の入り口から入れる", !!e1 && e1.reached === true && (await room()).startsWith("DEN"), JSON.stringify(e1));
-    const cl = await ev("[[0.8, 4.9], [0.8, 7.8], [0.8, 1.5], [2, 6]].map(([x, z]) => window.__hw.ceil(x, z, 5.853))");
-    check("納戸: 屋根なりの勾配天井、ほかは平らで 2.35m", cl[0] > 2.6 && cl[1] - cl[0] > 0.25 && Math.abs(cl[2] - 2.35) < 0.01 && Math.abs(cl[3] - 2.35) < 0.01, JSON.stringify(cl));
+    const cl = await ev("[[1.35, 6], [0.2, 6], [0.8, 1.5], [2, 6]].map(([x, z]) => window.__hw.ceil(x, z, 5.853))");
+    check("納戸: 西が高い勾配天井、ほかは平らで 2.35m", cl[0] > 2.6 && cl[1] - cl[0] > 0.25 && Math.abs(cl[2] - 2.35) < 0.01 && Math.abs(cl[3] - 2.35) < 0.01, JSON.stringify(cl));
     const setH = (h) => ev(`(() => { const r = document.querySelector("#loftRange"); r.value = ${h}; r.dispatchEvent(new Event("input")); return window.__hw.loft(); })()`);
     await tp(1.2, 5.1, 5.853); await waitFor('!document.querySelector("#loftBtn").hidden', 8000); await click("#loftBtn");
     const l1 = await setH(1.2), h1b = await ev("window.__hw.hits(0.6, 6.9, 5.853)"), l2 = await setH(2.0), h2b = await ev("window.__hw.hits(0.6, 6.9, 5.853)");
@@ -622,7 +622,7 @@ try {
     const seenPat = []; for (const c of ["EH4417K", "EW7072H", "EH7723H", "EH42314K", "EH7303H", "EH7532H"]) { await pick(c); const q = await pt(); seenPat.push(q.ext === c && q.extUsed > 20 && q.tex === 1); }
     check("色: 外壁の6つの柄がどれも壁に出て、使わなくなった画像は残さない", seenPat.every(Boolean), js(seenPat)); check("色: 外壁の材料費の目安が出る", /約2\d\d㎡.*約1\d\d万円/.test(await names()), await names());
     await ev('window.__hw.style("mono")'); check("色: デザインを変えても、選んだ外壁は残る", (await pt()).ext === "EH7532H" && (await pt()).extUsed > 20); await ev('window.__hw.style("natural")');
-    await click('[data-pt="roof"]'); await pick("CC226"); const p1 = await pt(); check("色: 屋根は6色。いまの勾配（1.1寸）では葺けないと知らせる", (await nP()) === 7 && p1.roof.startsWith("CC226") && Math.abs(p1.slope.sun - 1.1) < 0.02 && await ev('document.querySelector("#roofWarn").classList.contains("bad")'), js(p1)); await shot("11c-屋根");
+    await click('[data-pt="roof"]'); await pick("CC226"); const p1 = await pt(); check("色: 屋根は6色。いまの勾配（西が高い・約3.1寸）なら葺けると知らせる", (await nP()) === 7 && p1.roof.startsWith("CC226") && Math.abs(p1.slope.sun - 3.14) < 0.03 && await ev('!document.querySelector("#roofWarn").classList.contains("bad")'), js(p1)); await shot("11c-屋根");
     await click('[data-pt="stair"]'); await pick("S_LN"); check("色: 階段の色を選べる。選ぶ間は電気をつけて見せる", (await ev("window.__hw.stairC()")) === "#dbbd94" && await ev("window.__hw.dayU.uDayMix.value === 0")); await shot("11d-階段");
     await click('[data-pt="rail"]'); const star = await ev('[...document.querySelectorAll("#partRows [data-part2]")].filter((b) => b.textContent.startsWith("★")).map((b) => b.dataset.part2)'); await pick("CB"); check("色: 手すりは10色。階段に合う色に印が付く", (await nP()) === 11 && js(star) === js(["LN"]) && (await pt()).rail.startsWith("CB"), js([star, await pt()]));
     await pick("std"); await click('[data-pt="stair"]'); await pick("std"); await click('[data-pt="roof"]'); await pick("std"); await click('[data-pt="ext"]'); await pick("std"); const p2 = await pt(); await click("#partClose");

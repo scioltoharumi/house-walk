@@ -1,23 +1,23 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.20.0';
-import { createSky, horizonColor } from './sky.js?v=0.20.0';
-import { createFx } from './fx.js?v=0.20.0';
-import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.20.0';
-import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.20.0';
-import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.20.0';
-import { LAMPS, TINTS, LIGHTS0, glow, lampMeshes, lampSources, lampIcon } from './lights.js?v=0.20.0';
-import { encode, decode, lookOf } from './share.js?v=0.20.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.20.0';
-import { createDay, dayU, installDay } from './day.js?v=0.20.0';
+import * as TEX from './tex.js?v=0.20.1';
+import { createSky, horizonColor } from './sky.js?v=0.20.1';
+import { createFx } from './fx.js?v=0.20.1';
+import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.20.1';
+import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.20.1';
+import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.20.1';
+import { LAMPS, TINTS, LIGHTS0, glow, lampMeshes, lampSources, lampIcon } from './lights.js?v=0.20.1';
+import { encode, decode, lookOf } from './share.js?v=0.20.1';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.20.1';
+import { createDay, dayU, installDay } from './day.js?v=0.20.1';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, ROOF_RISE, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.20.0';
+} from './plan.js?v=0.20.1';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.20.0'), optional('./detail/furniture.js?v=0.20.0'), optional('./site.js?v=0.20.0'), optional('./detail/people.js?v=0.20.0'), optional('./detail/stuff.js?v=0.20.0'), optional('./detail/kit.js?v=0.20.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.20.1'), optional('./detail/furniture.js?v=0.20.1'), optional('./site.js?v=0.20.1'), optional('./detail/people.js?v=0.20.1'), optional('./detail/stuff.js?v=0.20.1'), optional('./detail/kit.js?v=0.20.1')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -40,7 +40,7 @@ const boxOf = (k) => (shared && OWN.includes(k) ? sessionStorage : localStorage)
 if (shared) try {
   if (sessionStorage.getItem('hw.link') !== LINK) {
     let mine = {}; try { mine = JSON.parse(localStorage.getItem('hw.settings')) || {}; } catch { /* 無ければ初期値 */ }
-    sessionStorage.setItem('hw.settings', JSON.stringify({ gapFix: 2, ...mine, ...shared.look }));
+    sessionStorage.setItem('hw.settings', JSON.stringify({ gapFix: 2, ...mine, roofFix: 0, ...shared.look }));
     sessionStorage.setItem('hw.edits', JSON.stringify(shared.edits)); sessionStorage.setItem('hw.paints.' + PLAN_ID, JSON.stringify(shared.paints));
     sessionStorage.setItem('hw.link', LINK);
   }
@@ -56,7 +56,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorShape: 'FF', doorEach: {}, entShape: 'std', entColor: 'HC', doorTrim: false, floorSk: 'std', floor1: 'same', floor2: 'same', floor3: 'same', floorStair: true, lights: 'std', lampK: 'warm', extSk: 'std', roofSk: 'std', stairSk: 'std', railSk: 'std', up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 'w', loftH: 1.9, kitSame: true, doorSk: 'std', doorShape: 'FF', doorEach: {}, entShape: 'std', entColor: 'HC', doorTrim: false, floorSk: 'std', floor1: 'same', floor2: 'same', floor3: 'same', floorStair: true, lights: 'std', lampK: 'warm', extSk: 'std', roofSk: 'std', stairSk: 'std', railSk: 'std', up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -92,7 +92,9 @@ if (SITE) {
   for (const b of SITE.buildings) { const xs = b.poly.map((p) => p[0]), zs = b.poly.map((p) => p[1]); b.bb = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]; }
 }
 settings.loftH = clamp(+settings.loftH || 1.9, 0.8, 2.3);
-if (!['s', 'n', 'e', 'w'].includes(settings.roofHigh)) settings.roofHigh = 's';
+if (!['s', 'n', 'e', 'w'].includes(settings.roofHigh)) settings.roofHigh = 'w';
+// 屋根は西が高く東が低い片流れに決まった。前の版の仮（南が高い）で保存された端末と、古い共有リンクを直す（1回だけ）
+if (settings.roofFix !== 1) { settings.roofHigh = 'w'; settings.roofFix = 1; store.set('settings', settings); }
 const roofY = roofUnder(settings.roofHigh);   // 屋根の裏の高さ
 settings.hour = clamp(+settings.hour || 12, 4, 19.5);
 settings.up1 = clamp(+settings.up1 || 7, 5, 9); if (!['a', 'b'].includes(settings.kidBy)) settings.kidBy = 'a';
@@ -2918,7 +2920,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.20.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.20.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
