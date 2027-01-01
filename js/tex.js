@@ -266,7 +266,7 @@ function patterned(base, look) {
   return material('flooring', JSON.stringify(look), () => {
     const W = dim(2048), H = dim(1024), S = layer(W, H, 3.636, 1.818), { h, t, r, pu, pv } = S, rnd = rng(41), hue = S.hue = new Float32Array(W * H);
     const fig = fbm(W, H, 4, 64, 2, 0.5, 231), fib = fbm(W, H, 110, Math.round(H / 2.5), 1, 0.5, 232), iu = 1 / pu, iv = 1 / pv, Q = Math.SQRT1_2;
-    const pieces = new Map(), wd = Math.max(2.4, 1.5 * pv);      // wd: 面取りの幅(mm)
+    const pieces = new Map(), wd = Math.max(1.6, 1.1 * pv);      // wd: 面取りの幅(mm)
     const piece = (id, len, w) => {
       let B = pieces.get(id); if (B) return B;
       const cath = rnd() < 0.3;
@@ -294,9 +294,9 @@ function patterned(base, look) {
       let rr = Math.sqrt(cc * cc + D * D) * B.dn + f * B.wb, core = 0;
       if (B.kR) { const kx = (a - B.ka) * 0.4, ky = c - B.kc, z = (kx * kx + ky * ky) * B.kR; if (z < 9) { const e = Math.exp(-z); rr += 2.4 * e; core = e * e * e; } }
       const late = lateWood(rr), gn = d < wd ? 1 - Math.max(0, d) / wd : 0, pore = fb < 0 ? -fb : 0;
-      t[i] = B.bt * (1 - B.ct * late - 0.07 * pore + 0.02 * fb + 0.04 * f) * (1 - 0.42 * core) * (1 - 0.42 * gn);
-      h[i] = 0.035 * late - 0.05 * pore - gn * wd * 0.5 + (HAND ? 0.3 * f : 0);
-      r[i] = 0.41 - 0.05 * late + 0.1 * pore + 0.035 * f + 0.3 * gn + 0.12 * core + RO; hue[i] = B.bh + 0.02 * late;
+      t[i] = B.bt * (1 - B.ct * late - 0.07 * pore + 0.02 * fb + 0.04 * f) * (1 - 0.42 * core) * (1 - 0.13 * gn);   // 継ぎ目は、公式の見本に合わせてごく薄く
+      h[i] = 0.035 * late - 0.05 * pore - gn * wd * 0.12 + (HAND ? 0.3 * f : 0);
+      r[i] = 0.41 - 0.05 * late + 0.1 * pore + 0.035 * f + 0.1 * gn + 0.12 * core + RO; hue[i] = B.bh + 0.02 * late;
       if (B.sw) { const e = sat((B.sw + 12 * f - c) * 0.35); t[i] *= 1 + SB * e; hue[i] -= 0.03 * e; }
       if (B.dw) { const e = 1 - Math.abs(c - B.dv + 14 * f) / B.dw; if (e > 0) t[i] *= 1 - 0.45 * Math.min(1, e * 1.6); }
     }
