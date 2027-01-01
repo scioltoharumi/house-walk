@@ -1,23 +1,23 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.20.1';
-import { createSky, horizonColor } from './sky.js?v=0.20.1';
-import { createFx } from './fx.js?v=0.20.1';
-import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.20.1';
-import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.20.1';
-import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.20.1';
-import { LAMPS, TINTS, LIGHTS0, glow, lampMeshes, lampSources, lampIcon } from './lights.js?v=0.20.1';
-import { encode, decode, lookOf } from './share.js?v=0.20.1';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.20.1';
-import { createDay, dayU, installDay } from './day.js?v=0.20.1';
+import * as TEX from './tex.js?v=0.21.0';
+import { createSky, horizonColor } from './sky.js?v=0.21.0';
+import { createFx } from './fx.js?v=0.21.0';
+import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.21.0';
+import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.21.0';
+import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.21.0';
+import { LAMPS, TINTS, LIGHTS0, glow, lampMeshes, lampSources, lampIcon } from './lights.js?v=0.21.0';
+import { encode, decode, lookOf } from './share.js?v=0.21.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.21.0';
+import { createDay, dayU, installDay } from './day.js?v=0.21.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, ROOF_RISE, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.20.1';
+} from './plan.js?v=0.21.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.20.1'), optional('./detail/furniture.js?v=0.20.1'), optional('./site.js?v=0.20.1'), optional('./detail/people.js?v=0.20.1'), optional('./detail/stuff.js?v=0.20.1'), optional('./detail/kit.js?v=0.20.1')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.21.0'), optional('./detail/furniture.js?v=0.21.0'), optional('./site.js?v=0.21.0'), optional('./detail/people.js?v=0.21.0'), optional('./detail/stuff.js?v=0.21.0'), optional('./detail/kit.js?v=0.21.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -2192,16 +2192,16 @@ let floorOpen = false, floorSel = 'all', floorP = 3;   // 選んでいる階（a
 function showFloor() {
   const sel = $('#floorSel'), box = $('#floorRows'), all = floorSel === 'all', own = !all && settings['floor' + floorSel] !== 'same'; sel.textContent = ''; box.textContent = '';
   sel.append(el('option', { value: 'all' }, '全部の階'), ...[1, 2, 3].map((n) => el('option', { value: n }, `${n}階${settings['floor' + n] !== 'same' ? '（個別）' : ''}`))); sel.value = floorSel;
-  const q = all ? floorOf(settings.floorSk) : floorPick(floorSel - 1), m2 = WOODS.filter((s) => all || s.L === floorSel - 1).reduce((a, s) => a + s.m2, 0), n = Math.ceil(m2 / 3.305);
-  if (q) floorP = q.p;
-  $('#floorName').textContent = q ? `${q.series.maker} ${q.series.name}　${q.name} ${q.p}P（${q.code}）` : '標準（デザインの型の床）';
+  const q = all ? floorOf(settings.floorSk) : floorPick(floorSel - 1), m2 = WOODS.filter((s) => all || s.L === floorSel - 1).reduce((a, s) => a + s.m2, 0), n = Math.ceil(m2 / (q?.series.area || 3.305));
+  if (q && !q.series.pat) floorP = q.p;
+  $('#floorName').textContent = q ? `${q.series.maker} ${q.series.name}　${q.name}${q.series.pat ? '' : ` ${q.p}P`}（${q.code}）` : '標準（デザインの型の床）';
   $('#floorCost').textContent = q ? `${q.series.kind}。定価 ${yen(q.price)}/梱（約${yen(q.m2)}/㎡）。${all ? '3階ぶん' : floorSel + '階'} 約${Math.round(m2)}㎡ → ${n}梱 約${Math.round(n * q.price / 10000)}万円（税・端材・工事費は別）` : '';
-  for (const b of $$('#floorP button')) { const on = +b.dataset.fp === floorP; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.disabled = !!q && !q.both && !on; }
-  const chip = (key, name, c, on) => el('button', { 'data-fl': key, 'aria-label': name, 'aria-pressed': on, class: on ? 'on' : '', onclick: () => setFloor(key),
-    style: !c ? '' : `color:${new THREE.Color(c).getHSL({}).l < 0.3 ? '#fff' : '#222'};background:repeating-linear-gradient(0deg,${c} 0 11px,color-mix(in srgb,${c} 80%,#3a2a20) 11px 12px)` }, el('span', {}, name));
+  for (const b of $$('#floorP button')) { const on = !q?.series.pat && +b.dataset.fp === floorP; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.disabled = !!q && !q.both && !on; }
+  const chip = (key, name, c, on, pat) => el('button', { 'data-fl': key, 'aria-label': name, 'aria-pressed': on, class: on ? 'on' : '', onclick: () => setFloor(key),
+    style: !c ? '' : `color:${new THREE.Color(c).getHSL({}).l < 0.3 ? '#fff' : '#222'};background:repeating-linear-gradient(${pat === 'hb' ? 45 : 0}deg,${c} 0 11px,color-mix(in srgb,${c} 80%,#3a2a20) 11px 12px)${pat === 'pq' ? `,${c}` : ''}` }, el('span', {}, name));
   for (const S of FLOORS) {
     const list = S.list.map((e) => floorOf(`${S.id}_${e[0]}_${floorP}`));
-    box.append(el('div', { class: 'floorHead' }, S.maker + ' ' + S.name), el('div', { class: 'kitSw floors' }, ...(S === FLOORS[0] ? [chip('std', '標準', '', !q)] : []), ...list.map((e) => chip(e.key, e.name + (e.p !== floorP ? `（${e.p}Pのみ）` : ''), e.color, q?.key === e.key))));
+    box.append(el('div', { class: 'floorHead' }, S.maker + ' ' + S.name), el('div', { class: 'kitSw floors' }, ...(S === FLOORS[0] ? [chip('std', '標準', '', !q)] : []), ...list.map((e) => chip(e.key, e.name + (!S.pat && e.p !== floorP ? `（${e.p}Pのみ）` : ''), e.color, q?.key === e.key, S.pat))));
   }
   $('#floorStair').checked = settings.floorStair && settings.stairSk === 'std'; $('#floorSame').hidden = !own;
 }
@@ -2920,7 +2920,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.20.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.21.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');

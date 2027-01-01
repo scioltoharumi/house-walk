@@ -1,8 +1,9 @@
 // 床材。IKUTA 銘木フロアーラスティック・ビンテージフロアーラスティック、朝日ウッドテック ライブナチュラル。2026年12月に公式サイトで確認。
 // https://ikuta.co.jp/products/premium/preciouswoodfloorrustic/ ／ https://ikuta.co.jp/products/premium/vintagefloorrustic/
 // https://www.woodtec.co.jp/products/lineup/flooring/livenatural/ （MSX・MSX-L、MRX、オリジナル ピュアハード塗装）
+// 柄物は https://ikuta.co.jp/products/premium/parquet/ ／ herringbone/ ／ preciouswoodfloorrusticherringbone/ 。割り付けは公式の寸法図どおり
 // 色は公式の見本画像の平均色。木目・節・濃淡は、樹種の特徴に合わせて計算で描いた近似（画像は使っていない）。
-// どれも 303×1,818mm の床材で、1梱 6枚（3.3㎡）。2P は幅約150mmが2列、3P は幅約100mmが3列。
+// 柄物のほかは 303×1,818mm の床材で、1梱 6枚（3.3㎡）。フレンチヘリンボーンは 1梱 2.75㎡（area）。2P は幅約150mmが2列、3P は幅約100mmが3列。
 
 // 樹種の表情。v: 板ごとの濃淡、k: 木目の濃さ、kn: 節、sap: 白太（端の白い部分）、sb: 白太の明るさ、dk: 黒い筋
 const T = {
@@ -21,6 +22,16 @@ export const FLOORS = [
   { id: 'V', maker: 'IKUTA', name: 'ビンテージフロアーラスティック', short: 'ビンテージラスティック', kind: '2mm 挽き板・荒削り仕上げ・ツヤなし', add: { rough: 0.16, hand: 1, kn: 0.1 }, list: [
     ['teak', 'チーク', 'teak', ['AW-TR2162', 82000, '#734936']], ['walnut', 'ウォールナット', 'walnut', ['AW-WR2162', 76000, '#835e4e']], ['cherry', 'ブラックチェリー', 'cherry', ['AW-CR2162', 74000, '#c89872']],
     ['kaede', 'カエデ', 'kaede', ['AW-KER2162', 72000, '#d7b699']], ['oak', 'ナラ', 'oak', ['AW-NKR2162', 65000, '#d2aa7d']],
+  ] },
+  // pat: 'hb' 45度の山形、'pq' 枠とひし形の組み模様。板の幅の選択は無い
+  { id: 'Q', maker: 'IKUTA', name: 'ビンテージフロアーラスティック パーケット', short: 'ビンテージ パーケット', kind: '挽き板・ツヤなし・60cm角の組み模様', pat: 'pq', add: { rough: 0.16, hand: 1 }, list: [
+    ['teak', 'チーク', 'teak', ['AW-PQ-TR', 90000, '#905c3d']], ['walnut', 'ウォールナット', 'walnut', ['AW-PQ-WR', 85000, '#66402e'], null, { sap: -0.07 }], ['oak', 'ナラ', 'oak', ['AW-PQ-NKR', 80000, '#c39770']],
+  ] },
+  { id: 'H', maker: 'IKUTA', name: 'ビンテージフロアーラスティック フレンチヘリンボーン', short: 'ビンテージ フレンチヘリンボーン', kind: '2mm 挽き板・ツヤなし・幅30cmの山形', pat: 'hb', area: 2.75, add: { rough: 0.16, hand: 1 }, list: [
+    ['teak', 'チーク', 'teak', ['AW-FHR-2T', 87500, '#9c6f51']], ['walnut', 'ウォールナット', 'walnut', ['AW-FHR-2W', 79200, '#977464']], ['oak', 'ナラ', 'oak', ['AW-FHR-2N', 70800, '#cfaa79'], null, { kn: 0.2 }],
+  ] },
+  { id: 'G', maker: 'IKUTA', name: '銘木フロアーラスティック フレンチヘリンボーン', short: '銘木 フレンチヘリンボーン', kind: '突き板・ツヤなし・幅30cmの山形', pat: 'hb', area: 2.75, add: { rough: 0.12 }, list: [
+    ['acacia', 'アカシア', 'acacia', ['AW-MFR-AF', 45000, '#714f3a']], ['walnut', 'ウォールナット', 'walnut', ['AW-MFR-W', 45000, '#503d31'], null, { sap: -0.07 }], ['oak', 'ナラ', 'oak', ['AW-MFR-N', 45000, '#b79069']],
   ] },
   { id: 'M', maker: '朝日ウッドテック', name: 'ライブナチュラル MSX・MSX-L', short: 'ライブナチュラル MSX', kind: '突き板・マット', add: { rough: 0.08 }, list: [
     ['cherry', 'ブラックチェリー', 'cherry', ['MSX20048S', 42600, '#bf8557'], ['MSX30048S', 40600, '#be8554']], ['syca', 'シカモア', 'syca', ['MSX20047S', 42600, '#dcc6a3'], ['MSX30047S', 40600, '#dec7a5']],
@@ -45,7 +56,7 @@ export const FLOORS = [
 export function floorOf(key) {
   const [s, k, n] = String(key).split('_'), S = FLOORS.find((q) => q.id === s), q = S && S.list.find((e) => e[0] === k); if (!q) return null;
   const p = q[n === '2' ? 3 : 4] ? (n === '2' ? 2 : 3) : q[3] ? 2 : 3, [code, price, color] = q[p + 1];
-  return { key: `${s}_${k}_${p}`, series: S, id: k, name: q[1], p, both: !!(q[3] && q[4]), code, price, m2: Math.round(price / 3.3 / 10) * 10, color, look: { p, ...plus(q[2], S.add), ...(q[5] ? Object.fromEntries(Object.entries(q[5]).map(([a, b]) => [a, Math.max(0, +(plus(q[2], S.add)[a] + b).toFixed(3))])) : {}) } };
+  return { key: `${s}_${k}_${p}`, series: S, id: k, name: q[1], p, both: !!(q[3] && q[4]), code, price, m2: Math.round(price / (S.area || 3.3) / 10) * 10, color, look: { p, ...(S.pat ? { pat: S.pat } : {}), ...plus(q[2], S.add), ...(q[5] ? Object.fromEntries(Object.entries(q[5]).map(([a, b]) => [a, Math.max(0, +(plus(q[2], S.add)[a] + b).toFixed(3))])) : {}) } };
 }
 /** 光を返す割合（床の色から。0.75 は家具や影のぶん） */
 export function floorAlb(hex) {
