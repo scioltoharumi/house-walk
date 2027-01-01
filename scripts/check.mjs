@@ -286,7 +286,26 @@ try {
     check("明るさ: 同じ時刻なら、前に見た時刻によらず同じ値", Math.abs(lx.again / lx.ldkS - 1) < 0.03, `${lx.ldkS} / ${lx.again}`);
     check("明るさ: 日の入り後は真っ暗", lx.night < 1, String(lx.night));
     await tp(2.4, 1, 3.042); await click("#sunBtn"); await click("#lampBtn");
-    check("明るさ: 電気をつけた表示に切り替えられる", await ev("window.__hw.dayU.uDayMix.value === 0")); await click("#lampBtn");
+    const lit = await ev("(() => { const H = window.__hw; H.set('hour', 21); H.day(); const o = { ldk: H.luxAt(1.7, 3.84, 1.4), hall: H.luxAt(2, 1.26, 5), share: H.lights().share, mix: H.dayU.uDayMix.value }; H.set('hour', 12); return o; })()");
+    check("明るさ: 夜に電気をつけると、器具の光だけで明るくなる", lit.mix === 1 && lit.share > 0.98 && lit.ldk > 150 && lit.ldk < 900 && lit.hall > 60, JSON.stringify(lit)); await click("#lampBtn");
+    // 照明の位置と形
+    await tp(1.7, 4.6, 3.042); await click("#lightSun"); await sleep(200);
+    const L0 = await ev("(() => { const l = window.__hw.lights(); return { open: l.open, n: l.list.length, sun: document.querySelector('#sunBox').hidden, h: window.__hw.state().settings.hour, saved: JSON.parse(localStorage.getItem('hw.settings')).hour, dots: document.querySelectorAll('#lightMap g').length }; })()");
+    check("照明: 開くと夜の表示になり、保存した時刻は変えない", L0.open && L0.sun && L0.h === 21 && L0.saved === 12 && L0.n === 31 && L0.dots === 10, JSON.stringify(L0));
+    const drag = await ev(`(() => { const m = document.querySelector('#lightMap'), q = document.querySelector('[data-lamp="11"] circle').getBoundingClientRect(), k = m.getScreenCTM().a, x = q.x + q.width / 2, y = q.y + q.height / 2, f = (t, dx, dy) => m.dispatchEvent(new PointerEvent(t, { clientX: x + dx, clientY: y + dy, pointerId: 1, bubbles: true })); f('pointerdown', 0, 0); f('pointermove', k, 0); f('pointerup', k, 0); const l = window.__hw.lights(); return { sel: l.sel, z: l.list[11].z, x: l.list[11].x, name: document.querySelector('#lightName').textContent }; })()`);
+    check("照明: 図の点を動かすと、その分だけ器具が動く", drag.sel === 11 && Math.abs(drag.z - 2.35) < 0.06 && Math.abs(drag.x - 1.65) < 0.06 && /北の壁から 2[23]\dcm/.test(drag.name), JSON.stringify(drag));
+    await click('[data-lt="R"]'); await click("#lightTurn"); const L1 = await ev("window.__hw.lights()");
+    check("照明: 形と向きを変えられる", L1.list[11].t === "R" && Math.abs(L1.list[11].ry - Math.PI / 2) < 1e-6 && L1.saved[11][5] === 1);
+    await click('[data-lt="P"]'); await setValue("#lightH", 1.8); const L2 = await ev("(() => { const l = window.__hw.lights().list[11]; return l.y - l.cord; })()");
+    check("照明: 吊り下げる高さを変えられる", Math.abs(L2 - 3.042 - 1.8) < 0.01, String(L2));
+    await click('[data-lt="B"]'); const L3 = await ev("window.__hw.lights().list[11]");
+    check("照明: 壁付けは、いちばん近い壁の面に付く", Math.abs(L3.x - 0.065) < 0.001 || Math.abs(L3.x - 3.31) < 0.001 || Math.abs(L3.z - 0.065) < 0.001, JSON.stringify(L3));
+    await click("#lightAdd"); const nA = await ev("window.__hw.lights().list.length"); await click("#lightDel"); const nD = await ev("window.__hw.lights().list.length");
+    check("照明: 追加と削除ができる", nA === 32 && nD === 31, `${nA} ${nD}`);
+    await click('[data-lk="day"]'); await click("#lightClose");
+    const L4 = await ev("(() => { const s = window.__hw.state().settings; return { h: s.hour, lamp: s.lamp, k: s.lampK }; })()");
+    check("照明: 閉じると元の時刻に戻り、電気はついたまま", L4.h === 12 && L4.lamp === true && L4.k === "day", JSON.stringify(L4));
+    await fresh(null); await click("#sunBtn");
     await setValue("#sunRange", 9); await click("#sunPlay"); await sleep(300);
     const mini = await ev('({ m: document.querySelector("#sunBox").classList.contains("mini"), h: document.querySelector("#sunBox").offsetHeight, t: document.querySelector("#sunMiniText").textContent })');
     check("日当たり: 再生中は細い帯に縮む", mini.m && mini.h < 60, JSON.stringify(mini));
@@ -652,7 +671,7 @@ try {
   // 共有リンク
   section("共有", ["share"], async () => {
     await fresh({ loftH: 1.5, height: 150 });
-    await ev(`(() => { const p = "plan-20261223-a"; localStorage.setItem("hw.edits", JSON.stringify({ plan: p, win: { w14o0: { a: 3.5, b: 4.7, panes: [[0.5, 1.9]] }, w15o1: { del: true } }, added: [{ id: "n1", wall: 14, a: 1, b: 1.8, panes: [[1, 1.8]], name: "追加した窓" }] })); localStorage.setItem("hw.paints." + p, JSON.stringify({ "f4|*": "wood:#a67c52" })); const st = JSON.parse(localStorage.getItem("hw.settings")); localStorage.setItem("hw.settings", JSON.stringify({ ...st, extSk: "EH7723H", stairSk: "S_LN", doorEach: { w14o9: { c: "MB", s: "SV" } }, entShape: "L22", entColor: "HC", floorSk: "V_oak_2", floor3: "M_syca_3" })); return true; })()`);
+    await ev(`(() => { const p = "plan-20261223-a"; localStorage.setItem("hw.edits", JSON.stringify({ plan: p, win: { w14o0: { a: 3.5, b: 4.7, panes: [[0.5, 1.9]] }, w15o1: { del: true } }, added: [{ id: "n1", wall: 14, a: 1, b: 1.8, panes: [[1, 1.8]], name: "追加した窓" }] })); localStorage.setItem("hw.paints." + p, JSON.stringify({ "f4|*": "wood:#a67c52" })); const st = JSON.parse(localStorage.getItem("hw.settings")); localStorage.setItem("hw.settings", JSON.stringify({ ...st, extSk: "EH7723H", lights: [["R", 1, 1.5, 1.2, 0, 1], ["G", 2, 1.6, 1.4, 1.6, 0]], lampK: "mid", stairSk: "S_LN", doorEach: { w14o9: { c: "MB", s: "SV" } }, entShape: "L22", entColor: "HC", floorSk: "V_oak_2", floor3: "M_syca_3" })); return true; })()`);
     await load();
     const url = await ev("window.__hw.shareUrl()"), want = (await state()).winEdits;
     check("共有: 変更した窓3か所が入ったリンクができる", keyCount(want) === 3 && url.includes("#s="), `${url.length} 文字`);
@@ -662,7 +681,7 @@ try {
     await ev(`(localStorage.clear(), localStorage.setItem("hw.edits", ${js(own)}), true)`);
     await open(url);
     const s = await state();
-    check("共有: 開いた人の画面に同じ窓・色・高さが出て、身長は変えない", js(s.winEdits.w14o0) === js(want.w14o0) && s.winEdits.w15o1.del === true && !!s.winEdits.n1 && s.paints["f4|*"] === "wood:#a67c52" && s.settings.loftH === 1.5 && s.height === 170 && s.settings.doorEach.w14o9?.s === "SV" && s.settings.entShape === "L22" && s.settings.floorSk === "V_oak_2" && s.settings.floor3 === "M_syca_3" && s.settings.extSk === "EH7723H" && s.settings.stairSk === "S_LN", js([s.winEdits, s.paints, s.settings.loftH, s.height]));
+    check("共有: 開いた人の画面に同じ窓・色・高さが出て、身長は変えない", js(s.winEdits.w14o0) === js(want.w14o0) && s.winEdits.w15o1.del === true && !!s.winEdits.n1 && s.paints["f4|*"] === "wood:#a67c52" && s.settings.loftH === 1.5 && s.height === 170 && s.settings.doorEach.w14o9?.s === "SV" && s.settings.entShape === "L22" && s.settings.floorSk === "V_oak_2" && s.settings.floor3 === "M_syca_3" && s.settings.extSk === "EH7723H" && s.settings.stairSk === "S_LN" && s.settings.lights.length === 2 && s.settings.lights[0][0] === "R" && s.settings.lampK === "mid", js([s.winEdits, s.paints, s.settings.loftH, s.height]));
     check("共有: 変更の一覧が出る", await ev('!document.querySelector("#shareBox").hidden && document.querySelectorAll("#shareList button").length === 3'));
     await shot("13b-共有された案");
     await ev('document.querySelector("#shareList button").click()'); check("共有: 一覧を押すと窓の部屋へ移る", (await room()).startsWith("LDK"), await room());

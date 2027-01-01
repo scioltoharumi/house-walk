@@ -8,7 +8,7 @@ const GLASS = 0.63, FACADE = 0.4, GROUND = 0.15;   // 窓ガラス（複層・�
 
 /* ---------- 表示：室内の面の明るさを、計算した量に置き換える ---------- */
 export const dayU = {
-  uDay: { value: null }, uDayMix: { value: 0 }, uDayBase: { value: 1.9 },
+  uDay: { value: null }, uDayMix: { value: 0 }, uDayBase: { value: 1.9 }, uDayRef: { value: 700 }, uLampTint: { value: new THREE.Vector3(1, 1, 1) },
   uDayO: { value: new THREE.Vector3() }, uDayS: { value: new THREE.Vector3(1, 1, 1) },
 };
 export function installDay() {
@@ -20,7 +20,7 @@ export function installDay() {
     dayP = instanceMatrix * dayP;
   #endif
   vDayP = (modelMatrix * dayP).xyz;`);
-    sh.fragmentShader = `varying vec3 vDayP;\nuniform highp sampler3D uDay;\nuniform float uDayMix, uDayBase;\nuniform vec3 uDayO, uDayS;
+    sh.fragmentShader = `varying vec3 vDayP;\nuniform highp sampler3D uDay;\nuniform float uDayMix, uDayBase, uDayRef;\nuniform vec3 uDayO, uDayS, uLampTint;
 // 壁の中の升（x が負）を除いて、まわり 8 升をなめらかに混ぜる
 vec4 dayAt(vec3 q) {
   ivec3 n = textureSize(uDay, 0); vec3 p = q * vec3(n) - 0.5, b = floor(p), f = p - b;
@@ -40,8 +40,8 @@ vec4 dayAt(vec3 q) {
     if (dayIn > 0.0) {
       vec4 d = dayAt(dq);
       float lx = max(3.1416 * (d.x + 2.0 * dot(d.yzw, dn)), 0.6 * d.x);
-      float f = clamp(pow(lx / 700.0, 0.45), 0.02, 1.25);   // 目の慣れに合わせて、暗い側を持ち上げて見せる
-      reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, BRDF_Lambert(material.diffuseColor) * uDayBase * f, dayIn);
+      float f = clamp(pow(lx / uDayRef, 0.45), 0.02, 1.25);   // 目の慣れに合わせて、暗い側を持ち上げて見せる
+      reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, BRDF_Lambert(material.diffuseColor) * uDayBase * f * uLampTint, dayIn);
       reflectedLight.indirectSpecular *= mix(1.0, f, dayIn);
     }
     // 向きによる明るさの差（屋外と、電気をつけた室内）
@@ -202,7 +202,7 @@ export function createDay(geo, out) {
       const o = v * 4; vox[o] = a; vox[o + 1] = b; vox[o + 2] = c; vox[o + 3] = d;
     }
   }
-  /** 太陽 s:{ alt, x, y, z }（向きは単位の長さ）のときの明るさを求める */
+  /** 太陽 s:{ alt, x, y, z, lamps }（向きは単位の長さ。lamps はつけている照明）のときの明るさを求める */
   function* solve(s, bounces) {
     const sin = Math.sin(Math.max(0, s.alt)), up = s.alt > 0;
     // 晴れた日の空と太陽の明るさ（照明学会の式。ルクス）。日の入り後の薄明かりは、すぐ消えるものとして扱う
@@ -245,9 +245,25 @@ export function createDay(geo, out) {
         yield;
       }
     }
+    // 照明の器具。強さは距離の2乗で弱まり、向きによって変わる
+    let sunSum = 0; for (let p = 0; p < P; p++) sunSum += src[p * 4];
+    for (const q of s.lamps || []) {
+      let j = Math.floor(q.y / S); const li = Math.max(0, Math.min(nx - 1, Math.round(q.x / S))), lk = Math.max(0, Math.min(nz - 1, Math.round(q.z / S)));
+      for (let n = 0; n < 4 && j > 0 && sol[at(li, Math.min(j, ny - 1), lk)]; n++) j--;   // 天井の升に埋まるときは、下の空いた升へ
+      const y = Math.min(q.y, (j + 1) * S - 0.005);
+      for (let p = 0; p < P; p++) {
+        const [a, b, c] = pr[p], dx = q.x - a, dy = y - b, dz = q.z - c; if (Math.abs(dy) > 6) continue;
+        const d2 = dx * dx + dy * dy + dz * dz, d = Math.sqrt(d2) || 1e-6;
+        const I = q.lm * ((1 - q.iso) * (q.n + 1) / (2 * Math.PI) * Math.max(0, dy / d) ** q.n + q.iso / (4 * Math.PI)); if (I < 0.01) continue;
+        trace(a, b, c, dx / d, dy / d, dz / d, d - 0.03, true); if (R.kind) continue;
+        const w = I / (d2 + q.r2) / (4 * Math.PI), o = p * 4;
+        src[o] += w; src[o + 1] += w * dx / d; src[o + 2] += w * dy / d; src[o + 3] += w * dz / d;
+      }
+      yield;
+    }
     // 前の時刻の結果から始めると早く落ち着く。ただし光の総量の変化に合わせて縮める（残すと、日の入り後も明るさが残る）
     let sum = 0; for (let p = 0; p < P; p++) sum += src[p * 4];
-    const keep = total > 0 ? Math.min(1, sum / total) : 0; total = sum;
+    const keep = total > 0 ? Math.min(1, sum / total) : 0; total = sum; api.lampShare = sum > 0 ? 1 - sunSum / sum : 0;
     for (let i = 0; i < P * 4; i++) M[i] *= keep;
     for (let b = 0; b <= bounces; b++) {
       toVox(); yield;
@@ -275,7 +291,7 @@ export function createDay(geo, out) {
   // 少しずつ進める（画面が止まらないように）
   let job = null, want = null, built = false, timer = 0, last = null;
   const api = {
-    ready: false, onDone: null,
+    ready: false, onDone: null, lampShare: 0,
     set(s, quick) { want = { s, quick }; if (!job && !timer) timer = setTimeout(run, 0); },
     /** 床に水平な面の明るさ（ルクス。直射日光そのものは含まない） */
     lux(x, y, z) { const v = at(Math.round(x / S), Math.floor(y / S), Math.round(z / S)) * 4; return Math.PI * Math.max(vox[v] + 2 * vox[v + 2], 0.2 * vox[v]) || 0; },
