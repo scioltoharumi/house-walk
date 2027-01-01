@@ -1,22 +1,23 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.19.0';
-import { createSky, horizonColor } from './sky.js?v=0.19.0';
-import { createFx } from './fx.js?v=0.19.0';
-import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.19.0';
-import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.19.0';
-import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.19.0';
-import { encode, decode, lookOf } from './share.js?v=0.19.0';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.19.0';
-import { createDay, dayU, installDay } from './day.js?v=0.19.0';
+import * as TEX from './tex.js?v=0.20.0';
+import { createSky, horizonColor } from './sky.js?v=0.20.0';
+import { createFx } from './fx.js?v=0.20.0';
+import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.20.0';
+import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.20.0';
+import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.20.0';
+import { LAMPS, TINTS, LIGHTS0, glow, lampMeshes, lampSources, lampIcon } from './lights.js?v=0.20.0';
+import { encode, decode, lookOf } from './share.js?v=0.20.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.20.0';
+import { createDay, dayU, installDay } from './day.js?v=0.20.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, ROOF_RISE, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.19.0';
+} from './plan.js?v=0.20.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.19.0'), optional('./detail/furniture.js?v=0.19.0'), optional('./site.js?v=0.19.0'), optional('./detail/people.js?v=0.19.0'), optional('./detail/stuff.js?v=0.19.0'), optional('./detail/kit.js?v=0.19.0')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.20.0'), optional('./detail/furniture.js?v=0.20.0'), optional('./site.js?v=0.20.0'), optional('./detail/people.js?v=0.20.0'), optional('./detail/stuff.js?v=0.20.0'), optional('./detail/kit.js?v=0.20.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -55,7 +56,7 @@ const store = {
 /* ---------- 保存する状態 ---------- */
 const settings = Object.assign({
   height: 170, furniture: true, stuff: true, doorsOpen: false,
-  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorShape: 'FF', doorEach: {}, entShape: 'std', entColor: 'HC', doorTrim: false, floorSk: 'std', floor1: 'same', floor2: 'same', floor3: 'same', floorStair: true, extSk: 'std', roofSk: 'std', stairSk: 'std', railSk: 'std', up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
+  hour: 12, season: 'equinox', siding: 'ceramic', style: 'natural', lookFlip: false, around: true, sameNext: true, gapW: 0.5, gapE: 0.3, gapS: 1, southH: 7.3, lamp: false, roofHigh: 's', loftH: 1.9, kitSame: true, doorSk: 'std', doorShape: 'FF', doorEach: {}, entShape: 'std', entColor: 'HC', doorTrim: false, floorSk: 'std', floor1: 'same', floor2: 'same', floor3: 'same', floorStair: true, lights: 'std', lampK: 'warm', extSk: 'std', roofSk: 'std', stairSk: 'std', railSk: 'std', up1: 7, kidBy: 'a', fov: 70, panini: true, cut: true, third: false, people: true, adultH: 160,
   quality: touch && (navigator.deviceMemory || 4) < 6 ? 'light' : 'high',
 }, store.get('settings', {}));
 settings.height = clamp(+settings.height || 170, 100, 195);
@@ -99,7 +100,10 @@ settings.fov = clamp(+settings.fov || 70, 50, 100);
 settings.adultH = clamp(+settings.adultH || 160, 140, 190);
 if (!['summer', 'equinox', 'winter'].includes(settings.season)) settings.season = 'equinox';
 if (!['ceramic', 'metal', 'stucco'].includes(settings.siding)) settings.siding = 'ceramic';
-const saveSettings = () => store.set('settings', settings);
+let hourHold = null;   // 照明の画面で夜にしているあいだの、元の時刻
+const saveSettings = () => store.set('settings', hourHold === null ? settings : { ...settings, hour: hourHold });
+if (!lookOf({ lights: settings.lights }).lights) settings.lights = 'std';
+if (!TINTS[settings.lampK]) settings.lampK = 'warm';
 
 let memos = store.get('memos', []);
 memos = Array.isArray(memos) ? memos.filter((m) => m && typeof m.text === 'string' && isFinite(m.x + m.y + m.z + m.px + m.pz + m.pfeet)) : [];
@@ -332,6 +336,11 @@ function worldUV(geo, ox, oy, oz) {
 /* ---------- 建物の組み立て ---------- */
 // 変わらないもの（床・階段・設備・家具・周辺）は1回だけ作り、窓を変えたときは壁だけ作り直す
 const world = new THREE.Group(); scene.add(world);
+let lightOpen = false;   // 照明の画面を開いているか
+let lightL = 1, lampSel = -1, lampList = [];
+const lampGroup = new THREE.Group(); world.add(lampGroup);
+const lampRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 8, 40).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x1565c0, toneMapped: false }));
+lampRing.visible = false; world.add(lampRing);
 const stuffGroup = new THREE.Group();   // 暮らしの持ち物（靴・服・おもちゃなど。家具と一緒に出す）
 const staticGroup = new THREE.Group(), furnGroup = new THREE.Group(), siteGroup = new THREE.Group(), bldgGroup = new THREE.Group();
 siteGroup.add(bldgGroup);
@@ -867,6 +876,7 @@ function applyCut() {
     o.visible = !overhead || (o.userData.lv ?? 0) <= viewL;
   }
   bldgGroup.visible = !overhead || viewL === 3;
+  showLamps();
   showPeople();
   cutMarks();
   shadowDirty = true;
@@ -970,8 +980,11 @@ function sunTimes(season) {
 }
 /* 電気をつけないときの明るさ（day.js）。窓・ドア・隣家が変わったら作り直す */
 let day = null, dayKey = '', dayTimer = 0;
-const lampOn = () => (morn ? morn.lamp : settings.lamp || (partOpen && (partTab === 'stair' || partTab === 'rail')));   // 朝の動きを見ているときは、暗い所で自動でつける
-const dayOn = () => !lampOn() && !!day?.ready;
+// 色を見比べるとき（階段・手すり）と朝の動きでは、器具によらず一様に明るくする。朝の動きは、暗い所で自動でつける
+const flatOn = () => (morn ? morn.lamp : partOpen && (partTab === 'stair' || partTab === 'rail'));
+const lampSim = () => !morn && (settings.lamp || lightOpen);   // 置いた器具の光で計算するか
+const lampOn = () => flatOn() || lampSim();
+const dayOn = () => !flatOn() && !!day?.ready;
 function dayGeo() {
   // 3階の天井から上は、勾配天井の部屋の中だけを空けて、残りを詰まった物として扱う
   const c3 = FL[2] + CH[2], V = VAULT, top = Math.max(...[V.x0, V.x1].flatMap((x) => [V.z0, V.z1].map((z) => roofY(x, z)))) + 0.13;
@@ -993,11 +1006,17 @@ function makeDay() {
   dayKey = key; if (day) day.dispose();
   const use = SITE && settings.around;
   day = createDay(dayGeo(), { buildings: use ? SITE.buildings : [], shaded: use ? shaded : () => false });
-  day.onDone = () => { mornLamp(); showLamp(); showLux(); invalidate(); };
+  day.onDone = () => {
+    const k = day.lampShare, c = TINTS[settings.lampK].c;
+    dayU.uLampTint.value.set(...c.map((v) => 1 + (v - 1) * k)); dayU.uDayRef.value = 700 - 480 * k;   // 電気の光だけのときは、目が暗さに慣れる
+    showLightLux(); mornLamp(); showLamp(); showLux(); invalidate(); };
   askDay();
 }
-function askDay() { if (!day) return; const s = sunAt(settings.season, settings.hour); day.set({ alt: s.alt, ...s.dir(s.alt) }, sunPlay || !!morn?.play); }
+function askDay() { if (!day) return; const s = sunAt(settings.season, settings.hour); day.set({ alt: s.alt, ...s.dir(s.alt), lamps: lampSim() ? [...lampSources(lampList), MIRROR] : [] }, sunPlay || !!morn?.play); }
+let lampWas = false;
 function showLamp() {
+  if (lampWas !== lampSim()) { lampWas = lampSim(); askDay(); }
+  glow.emissive.setRGB(...TINTS[settings.lampK].c.map((v) => Math.min(1, v))); glow.emissiveIntensity = lampOn() ? 2.6 : 0;
   dayU.uDayMix.value = dayOn() ? 1 : 0;
   world.traverse((o) => { for (const m of [].concat(o.material || [])) if (m.emissive && m.emissive.getHex() === 0xffeecc) m.emissiveIntensity = lampOn() ? 1 : 0; });
   $('#lampBtn').textContent = settings.lamp ? '電気：つけている' : '電気：消している'; $('#lampBtn').setAttribute('aria-pressed', !!settings.lamp);
@@ -1007,9 +1026,10 @@ const LUX = [[10, '真っ暗に近い'], [50, '電気が要る暗さ'], [150, '�
 const roundLux = (v) => (v < 10 ? Math.round(v) : v < 100 ? Math.round(v / 5) * 5 : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 100) * 100);
 const luxHere = () => (day?.ready && roomName() !== '外' ? day.lux(player.x, player.feet + 0.8, player.z) : null);
 function showLux() {
+  if (lightOpen) { showLightLux(); drawMe(); }
   if (!sunOpen) return;
   const v = luxHere();
-  $('#sunLux').textContent = roomName() === '外' ? '' : v === null ? '明るさを計算しています…' : `ここの明るさ（電気なし）：約 ${fmt(roundLux(v))} ルクス・${LUX.find(([m]) => v < m)[1]}`;
+  $('#sunLux').textContent = roomName() === '外' ? '' : v === null ? '明るさを計算しています…' : `ここの明るさ（${lampSim() ? '電気あり' : '電気なし'}）：約 ${fmt(roundLux(v))} ルクス・${LUX.find(([m]) => v < m)[1]}`;
   $('#sunMiniText').textContent = `${SEASON[settings.season].name} ${hhmm(settings.hour)}` + (v === null ? '' : `・${fmt(roundLux(v))} lx`);
 }
 function updateSun() {
@@ -1215,7 +1235,7 @@ function moveStick(e) {
 }
 /** 開いているシートの上に、歩くための丸を置く（シートに隠れて歩けなくならないように） */
 function placeStick() {
-  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#floorBox', '#partBox', '#shareBox'].map($).find((b) => !b.hidden);
+  const s = ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#floorBox', '#partBox', '#lightBox', '#shareBox'].map($).find((b) => !b.hidden);
   document.body.classList.toggle('sheet-open', !!s);
   // 横持ちのスマホでは箱が右に出るので、丸は動かさない。縦持ちでは下の切り替えボタンのぶんも上げる
   const land = matchMedia('(orientation: landscape) and (max-height: 500px)').matches, phone = matchMedia('(max-width: 520px)').matches;
@@ -1299,7 +1319,7 @@ function pick(cx, cy) {
   return hits.find((h) => !hiddenObj(h.object)) || null;
 }
 function handleTap(cx, cy) {
-  if (mode === 'walk') { if (overhead) overTap(cx, cy); else if (doorCOpen) { const k = pick(cx, cy)?.object.userData.paintKey; if (/^dw/.test(k)) selDoor(k.slice(1)); } return; }
+  if (mode === 'walk') { if (lightOpen && tapLamp(cx, cy)) return; if (overhead) overTap(cx, cy); else if (doorCOpen) { const k = pick(cx, cy)?.object.userData.paintKey; if (/^dw/.test(k)) selDoor(k.slice(1)); } return; }
   if (mode === 'memo' && !$('#memoBox').hidden && $('#memoText').value.trim()) { toast('書きかけのメモがあります。保存するか、やめるを押してください', 3000); return; }
   const hit = pick(cx, cy);
   if (!hit) { toast('そこには何もありません'); return; }
@@ -1614,7 +1634,7 @@ function showShared() {
   lines.forEach((l, i) => box.append(el('button', { class: 'shareItem', onclick: () => goWin(lines.at[i]) }, l)));
   $('#shareSum').textContent = `窓の変更 ${lines.length} か所${lines.length ? '（押すと、その窓の前へ）' : ''}・塗った色 ${n} か所`;
 }
-function openShared(on) { if (on) { setMode('walk'); openDoorC(false); openFloor(false); openPart(false); showShared(); } $('#shareBox').hidden = !on; $('#sharedBtn').classList.toggle('on', on); $('#sharedBtn').setAttribute('aria-pressed', on); placeStick(); }
+function openShared(on) { if (on) { setMode('walk'); openDoorC(false); openFloor(false); openPart(false); openLight(false); showShared(); } $('#shareBox').hidden = !on; $('#sharedBtn').classList.toggle('on', on); $('#sharedBtn').setAttribute('aria-pressed', on); placeStick(); }
 function leaveShared() { try { sessionStorage.removeItem('hw.link'); } catch { /* 消せなくても、リンクを外せば元に戻る */ } history.replaceState(null, '', location.pathname + location.search); location.reload(); }
 $('#sharedBtn').addEventListener('click', () => openShared($('#shareBox').hidden));
 $('#shareClose').addEventListener('click', () => openShared(false));
@@ -1680,7 +1700,7 @@ function closeSheets() {
 }
 function setMode(m) {
   if (m !== 'walk' && !$('#shareBox').hidden) openShared(false);
-  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openPart(false); }
+  if (m !== 'walk') { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openPart(false); openLight(false); }
   mode = m;
   closeSheets();
   measureA = null; if (!measures.length) $('#measureText').textContent = '測りたい2点を順にタップしてください';
@@ -1818,7 +1838,7 @@ function showSun() {
 }
 function openSun(on) {
   if (on === sunOpen) return;
-  if (on) { openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openPart(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
+  if (on) { openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openPart(false); openLight(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; } else if (sunPlay) { sunPlay = false; saveSettings(); }
   sunOpen = on; sunMini = false; sunKey = '';
   $('#sunBox').hidden = !on; $('#sunBtn').classList.toggle('on', on); $('#sunBtn').setAttribute('aria-pressed', on);
   if (overhead) applyCut();   // 開いている間は壁を切らない（切ると、本当は壁で止まる光まで入る）
@@ -2104,7 +2124,7 @@ function showKit() {
 }
 function openKit(on) {
   if (on === kitOpen) return;
-  if (on) { openSun(false); openMorn(false); openLoft(false); openDoorC(false); openFloor(false); openPart(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
+  if (on) { openSun(false); openMorn(false); openLoft(false); openDoorC(false); openFloor(false); openPart(false); openLight(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; showKit(); }
   kitOpen = on; $('#kitBox').hidden = !on; $('#kitBtn').classList.toggle('on', on); $('#kitBtn').setAttribute('aria-pressed', on); placeStick();
 }
 /* ---------- ドアの色と形（室内: 永大産業 スキスム、玄関: LIXIL エルムーブ2 防火戸） ---------- */
@@ -2196,7 +2216,7 @@ function setFloor(key) {
 }
 function openFloor(on) {
   if (on === floorOpen) return;
-  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showFloor(); }
+  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); openPart(false); openLight(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showFloor(); }
   floorOpen = on; $('#floorBox').hidden = !on; placeStick();
   if (on) showPicked();
 }
@@ -2265,7 +2285,7 @@ function setPart(key) {
 function openPart(on, tab) {
   if (tab) partTab = tab;
   if (on === partOpen && !tab) return;
-  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showPart(); }
+  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openLight(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showPart(); }
   partOpen = on; $('#partBox').hidden = !on; placeStick(); showLamp();
   if (on) { lookPart(); $('#partRows').scrollTop = 0; for (const b of $$('#partRows .on')) { $('#partRows').scrollTop = b.parentNode.offsetTop - 30; b.parentNode.scrollLeft = b.offsetLeft - b.parentNode.offsetLeft - 60; } }
 }
@@ -2283,10 +2303,165 @@ function lookPart() {
 $('#partClose').addEventListener('click', () => openPart(false));
 for (const b of $$('#partTabs button')) b.addEventListener('click', () => openPart(true, b.dataset.pt));
 for (const [id, t] of [['#extGo', 'ext'], ['#roofGo', 'roof'], ['#stairGo', 'stair'], ['#railGo', 'rail'], ['#partHere', 'ext']]) $(id).addEventListener('click', () => openPart(true, t));
+
+/* ---------- 照明 ---------- */
+const MIRROR = { x: 0.3, y: FL[0] + 1.93, z: 6.3, lm: 500, n: 1, iso: 1, r2: 0.05 };   // 洗面の鏡の上の照明（洗面台に付いている物）
+const lampData = () => (settings.lights === 'std' ? LIGHTS0 : settings.lights);
+/** その場所の天井の高さ。納戸は屋根の裏、階段の上は吹き抜けの先 */
+function ceilAt(L, x, z) {
+  if (L === VAULT.L && x < VAULT.x1 && z > VAULT.z0 && z < VAULT.z1) return roofY(x, z);
+  const y = slabs.filter((s) => s.y0 > FL[L] + 1.5 && x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1).map((s) => s.y0);
+  return y.length ? Math.min(...y) : FL[L] + CH[L];
+}
+/** 器具を、いちばん近い壁の面に付ける。見つからなければ null */
+function onWall(L, x, z) {
+  let best = null;
+  for (const w of walls) {
+    if (w.L !== L || w.y0 !== undefined) continue;
+    const v = w.dir === 'v', s = v ? z : x, o = v ? x : z; if (s < w.a + 0.1 || s > w.b - 0.1) continue;
+    if (w.ops?.some((q) => s > q.a - 0.06 && s < q.b + 0.06 && q.kind !== 'win')) continue;
+    const g = o >= w.at ? 1 : -1; if (w.ext && ((w.at < 0.01 && g < 0) || (w.at > 1 && g > 0))) continue;
+    const d = Math.abs(o - w.at); if (!best || d < best.d) best = { d, x: v ? w.at + g * E : x, z: v ? z : w.at + g * E, ry: v ? g * Math.PI / 2 : g > 0 ? 0 : Math.PI };
+  }
+  return best;
+}
+function buildLamps() {
+  for (const o of [...lampGroup.children]) { lampGroup.remove(o); o.geometry.dispose(); }
+  lampList = lampData().map(([t, L, x, z, h, r]) => {
+    const q = LAMPS[t], b = q.at === 'w' ? onWall(L, x, z) || { x, z, ry: 0 } : { x, z, ry: r ? Math.PI / 2 : 0 }, top = ceilAt(L, x, z);
+    const y = q.at === 'w' ? Math.min(FL[L] + (h || q.h), top - 0.15) : top, cord = q.at === 'p' ? clamp(top - FL[L] - (h || q.h), 0.3, 3) : 0;
+    return { t, L, x: b.x, z: b.z, y, cord, ry: b.ry };
+  });
+  for (let L = 0; L < 3; L++) for (const m of lampMeshes(lampList.filter((l) => l.L === L))) { m.userData.lv = L; lampGroup.add(m); }
+  applyIndoor(lampGroup); showLamps(); invalidate();
+}
+function showLamps() {
+  // 俯瞰では天井を外すので、照明の画面を開いているときだけ、浮いた器具を見せる
+  for (const m of lampGroup.children) m.visible = !overhead || (lightOpen && m.userData.lv === viewL);
+  const l = lampList[lampSel]; lampRing.visible = !!l && lightOpen && (!overhead || l.L === viewL);
+  if (l) { const q = LAMPS[l.t]; lampRing.scale.setScalar(Math.max(0.1, q.r + 0.05)); lampRing.position.set(l.x, l.y - (q.at === 'p' ? l.cord : q.at === 'w' ? 0.1 : 0.012), l.z); }
+}
+const lampRoom = (L, x, z) => rooms.find((r) => r.L === L && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+/** 選んだ器具が見える所へ動いて、そちらを向く */
+function lookLamp() {
+  const l = lampList[lampSel]; if (!l || overhead) return;
+  const r = lampRoom(l.L, l.x, l.z), f = l.L === 0 && l.z < 3.02 ? 0.08 : FL[l.L];
+  if (r && (levelOf(player.feet) !== l.L || roomName() !== r.name || Math.hypot(player.x - l.x, player.z - l.z) < 0.7)) {
+    let best = null; const st = /^階段/.test(r.name);   // 階段の照明は、下の段に立って見上げる
+    for (let i = 0; i < 6; i++) for (let k = 0; k < 6; k++) {
+      const x = r.x0 + 0.3 + (r.x1 - r.x0 - 0.6) * i / 5, z = r.z0 + 0.3 + (r.z1 - r.z0 - 0.6) * k / 5, g = groundAt(x, z, st ? l.y - 1.6 : f + 0.05), d = Math.hypot(x - l.x, z - l.z);
+      if (!(st ? g > f - 2.7 : Math.abs(g - f) <= 0.25) || blocked(x, z, g) || lampRoom(l.L, x, z) !== r) continue;
+      const s = -Math.abs(d - 1.9); if (!best || s > best.s) best = { s, x, z, g };
+    }
+    if (best) tp(best.x, best.z, best.g);
+  }
+  const dx = l.x - player.x, dz = l.z - player.z, y = l.y - l.cord;
+  player.yaw = Math.atan2(-dx, -dz); player.pitch = clamp(Math.atan2(y - player.feet - 1.55, Math.hypot(dx, dz)) - (innerWidth < 700 ? 0.42 : 0.3), -1, 0.9); invalidate();
+}
+function setLights(list, done = true) {
+  settings.lights = list.map((q) => q.map((v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v)));
+  buildLamps(); showLight(); if (done) { saveSettings(); askDay(); }
+}
+function selLamp(i, look) { lampSel = i; if (lampList[i]) lightL = lampList[i].L; showLight(); showLamps(); if (look) { lookLamp(); showLightLux(); drawMe(); } invalidate(); }
+/** 画面の器具を直接押して選ぶ */
+function tapLamp(cx, cy) {
+  const r = canvas.getBoundingClientRect(); let best = -1, bd = 34;
+  for (const [i, l] of lampList.entries()) {
+    if (overhead ? l.L !== viewL : roomAt(l.x, FL[l.L] + 1, l.z) !== roomName() || l.L !== levelOf(player.feet)) continue;
+    const p = new THREE.Vector3(l.x, l.y - (l.cord ? l.cord - 0.1 : 0), l.z).project(camera); if (p.z > 1) continue;
+    const d = Math.hypot((p.x + 1) / 2 * r.width + r.left - cx, (1 - p.y) / 2 * r.height + r.top - cy); if (d < bd) { bd = d; best = i; }
+  }
+  if (best < 0) return false;
+  selLamp(best); return true;
+}
+const SVGN = 'http://www.w3.org/2000/svg';
+const sv = (tag, at) => { const e = document.createElementNS(SVGN, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); return e; };
+/** 図の中の、自分の矢印 */
+function drawMe() {
+  const t = $('#lightMe'); if (!t) return;
+  t.style.display = levelOf(player.feet) === lightL ? '' : 'none'; t.setAttribute('transform', `translate(${player.z} ${W - player.x}) rotate(${-player.yaw / RAD - 90})`);
+}
+/** 横に倒した間取り（左が北、上が東）。器具の点を指で動かす */
+function drawLightMap() {
+  const s = $('#lightMap'); s.textContent = '';
+  const rect = (q, fill) => s.append(sv('rect', { x: q.z0, y: W - q.x1, width: Math.max(0.02, q.z1 - q.z0), height: Math.max(0.02, q.x1 - q.x0), fill }));
+  rect({ x0: 0, x1: W, z0: 0, z1: D }, '#f4f1ea');
+  for (const q of mapShapes(lightL)) if (q.t !== 'door' && (q.t !== 'furn' || settings.furniture)) rect(q, { wall: '#39434f', win: '#7cc4e8', stair: '#ddd8cd' }[q.t] || '#dfe4e8');
+  s.append(sv('path', { id: 'lightMe', d: 'M0 -.2L.14 .16L0 .08L-.14 .16z', fill: '#1565c0', opacity: 0.55 })); drawMe();
+  lampList.forEach((l, i) => {
+    if (l.L !== lightL) return; const q = LAMPS[l.t], on = i === lampSel;
+    const g = sv('g', { 'data-lamp': i, transform: `translate(${l.z} ${W - l.x})` });
+    if (q.len) g.append(sv('rect', Math.abs(Math.sin(l.ry)) > 0.5 ? { x: -0.05, y: -q.len / 2, width: 0.1, height: q.len, fill: '#f5a623' } : { x: -q.len / 2, y: -0.05, width: q.len, height: 0.1, fill: '#f5a623' }));
+    g.append(sv('circle', { r: on ? 0.2 : 0.15, fill: on ? '#1565c0' : '#f5a623', stroke: '#fff', 'stroke-width': 0.05 })); s.append(g);
+  });
+}
+function showLightLux() {
+  if (!lightOpen) return;
+  const v = luxHere(); $('#lightLux').textContent = v === null ? '' : `いま居る所：約 ${fmt(roundLux(v))} ルクス・${LUX.find(([m]) => v < m)[1]}`;
+}
+function showLight() {
+  if (!lightOpen) return;
+  for (const b of $$('#lightTabs button')) b.classList.toggle('on', +b.dataset.ll === lightL);
+  drawLightMap(); showLightLux();
+  const l = lampList[lampSel], q = l && LAMPS[l.t], d = l && lampData()[lampSel], r = l && lampRoom(l.L, l.x, l.z);
+  $('#lightName').textContent = !l ? '黄色い点が照明。押して選び、そのまま動かせます' : `${q.name}（約${fmt(q.lm)}lm）　` + (r ? `西の壁から ${Math.round((l.x - r.x0 - E) * 100)}cm・北の壁から ${Math.round((l.z - r.z0 - E) * 100)}cm` : '') + `。${q.note}`;
+  for (const b of $$('#lightTypes button')) { b.classList.toggle('on', l?.t === b.dataset.lt); b.setAttribute('aria-pressed', l?.t === b.dataset.lt); if (l?.t === b.dataset.lt) { const p = b.parentNode, x = b.offsetLeft - p.offsetLeft; if (x < p.scrollLeft || x + 82 > p.scrollLeft + p.clientWidth) p.scrollLeft = x - 60; } }
+  $('#lightTypes').classList.toggle('off', !l); $('#lightDel').disabled = !l; $('#lightTurn').hidden = !q?.len;
+  const hi = q && (q.at === 'p' || q.at === 'w'); $('#lightHRow').hidden = !hi;
+  if (hi) { const h = d[4] || q.h; $('#lightH').value = h; $('#lightHOut').textContent = `床から ${Math.round(h * 100)}cm`; }
+  for (const b of $$('[data-lk]')) b.classList.toggle('on', b.dataset.lk === settings.lampK);
+  $('#lightNight').textContent = hourHold !== null && settings.hour === 21 ? '昼で見る' : '夜で見る';
+  $('#lightReset').hidden = settings.lights === 'std';
+}
+function lightNight(on) { settings.hour = on ? 21 : hourHold; updateSun(); showLight(); }
+function openLight(on) {
+  if (on === lightOpen) return;
+  if (on) {
+    openSun(false); openMorn(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openPart(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true;
+    if (roomName() === '外') { const p = spots.find((s) => s.label === '2F'); tp(p.x, p.z, p.feet, p.yaw, 0.1); }
+    lightL = levelOf(player.feet); lampSel = -1;
+  }
+  lightOpen = on; $('#lightBox').hidden = !on; showLamps();
+  if (on) { hourHold = settings.hour; lightNight(true); } else { settings.hour = hourHold; hourHold = null; settings.lamp = true; saveSettings(); updateSun(); toast('電気をつけた表示にしています。「日当たり」の「電気」で消せます', 3500); }
+  showLamp(); placeStick(); if (on) showLight();
+}
+$('#lightTypes').append(...Object.entries(LAMPS).map(([t, q]) => { const b = el('button', { 'data-lt': t, 'aria-label': q.name, onclick: () => { if (!lampData()[lampSel]) return; setLights(lampData().map((e, i) => (i === lampSel ? [t, e[1], lampList[i].x + (LAMPS[e[0]].at === 'w' && q.at !== 'w' ? Math.sin(lampList[i].ry) * 0.4 : 0), lampList[i].z + (LAMPS[e[0]].at === 'w' && q.at !== 'w' ? Math.cos(lampList[i].ry) * 0.4 : 0), q.h || 0, e[5]] : e))); lookLamp(); } }); b.innerHTML = `<svg viewBox="0 0 40 22">${lampIcon(t)}</svg>`; b.append(el('span', {}, q.name.replace('（ブラケット）', ''))); return b; }));
+$('#lightTints').append(...Object.entries(TINTS).map(([k, q]) => el('button', { class: 'btn', 'data-lk': k, onclick: () => { settings.lampK = k; saveSettings(); showLamp(); askDay(); showLight(); } }, q.name)));
+for (const b of $$('#lightTabs button')) b.addEventListener('click', () => { lightL = +b.dataset.ll; lampSel = -1; if (levelOf(player.feet) !== lightL || roomName() === '外') { const p = spots.find((s) => s.label === `${lightL + 1}F`); tp(p.x, p.z, p.feet, p.yaw, 0.1); } showLight(); showLamps(); invalidate(); });
+$('#lightClose').addEventListener('click', () => openLight(false));
+for (const id of ['#lightGo', '#lightHere', '#lightSun']) $(id).addEventListener('click', () => openLight(true));
+$('#lightNight').addEventListener('click', () => lightNight(settings.hour !== 21));
+$('#lightAdd').addEventListener('click', () => {
+  if (lampData().length >= 80) { toast('照明は80台までです'); return; }
+  const here = levelOf(player.feet) === lightL && roomName() !== '外', x = here ? player.x : W / 2, z = here ? player.z : D / 2;
+  const t = lampList[lampSel]?.t || 'D', q = LAMPS[t]; lampSel = lampData().length;
+  setLights([...lampData(), [t, lightL, clamp(x, 0.2, W - 0.2), clamp(z, 0.2, D - 0.2), q.h || 0, 0]]); showLamps(); toast(here ? 'いま居る所の上に付けました。図の青い点を動かせます' : '図の青い点を動かせます', 3000);
+});
+$('#lightDel').addEventListener('click', () => { const i = lampSel; if (!lampData()[i]) return; lampSel = -1; setLights(lampData().filter((_, k) => k !== i)); showLamps(); });
+$('#lightTurn').addEventListener('click', () => setLights(lampData().map((e, i) => (i === lampSel ? [...e.slice(0, 5), 1 - e[5]] : e))));
+$('#lightReset').addEventListener('click', () => { if (!confirm('照明を、最初の配置に戻しますか？')) return; settings.lights = 'std'; lampSel = -1; buildLamps(); saveSettings(); askDay(); showLight(); });
+{ const h = $('#lightH'), put = (done) => { if (lampData()[lampSel]) setLights(lampData().map((e, i) => (i === lampSel ? [...e.slice(0, 4), +h.value, e[5]] : e)), done); }; h.addEventListener('input', () => put(false)); h.addEventListener('change', () => put(true)); }
+{
+  const m = $('#lightMap'); let drag = null;
+  const pos = (e) => { const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.getScreenCTM().inverse()); return { z: p.x, x: W - p.y }; };
+  const move = (x, z, done) => setLights(lampData().map((q, i) => (i === lampSel ? [q[0], q[1], clamp(Math.round(x * 20) / 20, 0.1, W - 0.1), clamp(Math.round(z * 20) / 20, 0.1, D - 0.1), q[4], q[5]] : q)), done);
+  m.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); const p = pos(e); let best = -1, bd = 0.55;
+    lampList.forEach((l, i) => { const d = Math.hypot(l.x - p.x, l.z - p.z) - (i === lampSel ? 0.1 : 0); if (l.L === lightL && d < bd) { bd = d; best = i; } });
+    if (best < 0) { const g = groundAt(p.x, p.z, FL[lightL] + 0.05); if (p.x > 0.1 && p.x < W - 0.1 && p.z > 0.1 && p.z < D - 0.1 && g > FL[lightL] - 0.4) { tp(p.x, p.z, g); showLight(); } return; }
+    if (best !== lampSel) selLamp(best, true);
+    drag = { id: e.pointerId, dx: lampList[best].x - p.x, dz: lampList[best].z - p.z, moved: false, sx: e.clientX, sy: e.clientY }; try { m.setPointerCapture(e.pointerId); } catch { /* 取れなくても動く */ }
+  });
+  m.addEventListener('pointermove', (e) => { if (!drag || e.pointerId !== drag.id) return; if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return; drag.moved = true; const p = pos(e); move(p.x + drag.dx, p.z + drag.dz, false); });
+  const end = (e) => { if (!drag || e.pointerId !== drag.id) return; const mv = drag.moved; drag = null; if (mv) { saveSettings(); askDay(); lookLamp(); } };
+  m.addEventListener('pointerup', end); m.addEventListener('pointercancel', end);
+  m.addEventListener('keydown', (e) => { const l = lampList[lampSel], d = { ArrowLeft: [0, -0.05], ArrowRight: [0, 0.05], ArrowUp: [0.05, 0], ArrowDown: [-0.05, 0] }[e.key]; if (!l || !d) return; e.preventDefault(); e.stopPropagation(); move(l.x + d[0], l.z + d[1], true); });
+}
+buildLamps();
 let doorCOpen = false;
 function openDoorC(on) {
   if (on === doorCOpen) return;
-  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openFloor(false); openPart(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showDoorC(); }
+  if (on) { openSun(false); openMorn(false); openLoft(false); openKit(false); openFloor(false); openPart(false); openLight(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; $('#shareBox').hidden = true; showDoorC(); }
   doorCOpen = on; $('#doorBox').hidden = !on; placeStick();
 }
 $('#doorClose').addEventListener('click', () => openDoorC(false));
@@ -2329,7 +2504,7 @@ function showLoft() {
 }
 function openLoft(on) {
   if (on === loftOpen) return;
-  if (on) { openSun(false); openMorn(false); openDoorC(false); openFloor(false); openPart(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; if (!settings.furniture) { settings.furniture = true; furnGroup.visible = true; saveSettings(); showStuff(); showSettings(); } }
+  if (on) { openSun(false); openMorn(false); openDoorC(false); openFloor(false); openPart(false); openLight(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true; if (!settings.furniture) { settings.furniture = true; furnGroup.visible = true; saveSettings(); showStuff(); showSettings(); } }
   else loftDown();
   loftOpen = on; $('#loftBox').hidden = !on; $('#loftBtn').classList.toggle('on', on); $('#loftBtn').setAttribute('aria-pressed', on);
   if (on) showLoft(); placeStick();
@@ -2380,7 +2555,7 @@ const mornClock = (t) => hhmm(settings.up1 + t / 3600);
 function openMorn(on) {
   if (on === !!morn) return;
   if (on) {
-    openSun(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openPart(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
+    openSun(false); openLoft(false); openKit(false); openDoorC(false); openFloor(false); openPart(false); openLight(false); if (mode !== 'walk') setMode('walk'); $('#panel').hidden = true;
     const st = { x: 2.6, z: -2.6, f: 0 };
     try {
       const m = { t: 0, play: false, mini: false, follow: 'a', lamp: false, hour: settings.hour, third: settings.third, sunT: -1, wall: 0 };
@@ -2717,10 +2892,10 @@ function updateHud() {
   syncLevel();
   $$('#spots button').forEach((b) => { const on = +b.dataset.spot === (outside ? 0 : L + 1); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
   if (overhead) showOverCtl();
-  if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen) showLux();
+  if (sunOpen && !sunKey.startsWith(name + '|')) showSun(); else if (sunOpen || lightOpen) showLux();
   drawMap();
   const r = canvas.getBoundingClientRect();
-  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#floorBox', '#partBox', '#shareBox'].some((q) => !$(q).hidden);
+  const quiet = overhead || !$('#panel').hidden || !$('#hint').hidden || ['#winBox', '#memoBox', '#paintBox', '#measureBox', '#sunBox', '#mornBox', '#loftBox', '#kitBox', '#doorBox', '#floorBox', '#partBox', '#lightBox', '#shareBox'].some((q) => !$(q).hidden);
   const hit = quiet ? null : pick(r.left + r.width / 2, r.top + r.height / 2);
   const info = $('#info');
   if (hit && hit.object.userData.name) { info.hidden = false; info.textContent = `${hit.object.userData.name}　まで ${hit.distance.toFixed(2)} m`; } else info.hidden = true;
@@ -2743,7 +2918,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.19.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.20.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2803,6 +2978,7 @@ window.__hw = {
   ceil: (x, z, f) => { const r = new THREE.Raycaster(new THREE.Vector3(x, f + 2.1, z), new THREE.Vector3(0, 1, 0)); const h = r.intersectObjects(pickables, false)[0]; return h ? h.distance + 2.1 : null; },
   loft: () => ({ ...loftRoom(), h: settings.loftH, up: loftUp, open: loftOpen }),
   floors: () => [0, 1, 2].map((L) => { const q = floorPick(L), m = MAT['fl' + L]; return { key: q ? q.key : 'std', used: staticGroup.children.some((o) => [].concat(o.material).includes(m) || o.children.some((c) => [].concat(c.material).includes(m))), map: m.map?.uuid }; }), stairC: () => stairNow, floorTex: () => TEX.flooringCount(),
+  lights: () => ({ list: lampList.map((l) => ({ ...l })), open: lightOpen, sel: lampSel, share: day?.lampShare, saved: settings.lights }), lightBox: (on) => openLight(on),
   parts: () => ({ ext: siding() === SIDING.kmew ? SIDING.kmew.userData.key : 'std', extUsed: wallGroup.children.filter((o) => [].concat(o.material).includes(SIDING.kmew)).length, tex: TEX.flooringCount('kmew'), roof: roofNow, stair: stairNow, rail: railNow, area: extArea(), slope: roofSlope() }), part: openPart,
   doorPick: (id) => { const p = doorPick(id); return { c: p.q?.code || 'std', s: p.shape.code, own: p.own }; }, ent: () => { const p = entPick(); return p && { s: p.e.code, c: p.q.code }; }, doorIds: () => ({ rooms: ROOMS.map((d) => d.id), ent: ENT.id }),
   doorSeen: (id) => { const o = pickables.find((m) => m.userData.paintKey === 'd' + id); return { parts: o.children.length, map: !!o.material.map, color: o.material.color.getHexString(), amt: doorAmt[id] || 0 }; },

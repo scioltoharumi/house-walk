@@ -1,10 +1,12 @@
 // 窓・色・部屋の設定を、リンク1本で渡すための変換。内容は # の後ろに入るので、サーバーには送られない。
 // リンクは誰でも作れるので、読むときは形の合うものだけを通す。
 const LOOK = {
-  style: 's', siding: 's', roofHigh: 's', loftH: 'n', kitSame: 'b', doorSk: 's', doorShape: 's', doorEach: 'd', entShape: 's', entColor: 's', doorTrim: 'b', floorSk: 's', floor1: 's', floor2: 's', floor3: 's', floorStair: 'b', extSk: 's', roofSk: 's', stairSk: 's', railSk: 's', around: 'b', sameNext: 'b', gapW: 'n', gapE: 'n', gapS: 'n', southH: 'n', furniture: 'b', stuff: 'b',
+  style: 's', siding: 's', roofHigh: 's', loftH: 'n', kitSame: 'b', doorSk: 's', doorShape: 's', doorEach: 'd', entShape: 's', entColor: 's', doorTrim: 'b', floorSk: 's', floor1: 's', floor2: 's', floor3: 's', floorStair: 'b', lights: 'l', lampK: 's', extSk: 's', roofSk: 's', stairSk: 's', railSk: 's', around: 'b', sameNext: 'b', gapW: 'n', gapE: 'n', gapS: 'n', southH: 'n', furniture: 'b', stuff: 'b',
 };
 const TYPE = { s: (v) => typeof v === 'string' && /^\w{1,16}$/.test(v), n: (v) => typeof v === 'number' && isFinite(v), b: (v) => typeof v === 'boolean',
   d: (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length < 60 && Object.entries(v).every(([k, e]) => /^w\d{1,3}o\d{1,2}$/.test(k) && !!e && Object.keys(e).length === 2 && TYPE.s(e.c) && TYPE.s(e.s)) };   // ドア1枚ずつの色と形
+/** 照明の一覧。[形, 階, x, z, 高さ, 向き] だけを通す */
+TYPE.l = (v) => v === 'std' || (Array.isArray(v) && v.length <= 80 && v.every((q) => Array.isArray(q) && q.length === 6 && /^[SMDPGRLB]$/.test(q[0]) && [0, 1, 2].includes(q[1]) && q.slice(2).every((n) => typeof n === 'number' && isFinite(n)) && q[2] >= 0 && q[2] <= 4 && q[3] >= 0 && q[3] <= 10 && q[4] >= 0 && q[4] <= 3 && (q[5] === 0 || q[5] === 1)));
 const r3 = (v) => Math.round(v * 1000) / 1000;
 const num = (v) => typeof v === 'number' && isFinite(v) && Math.abs(v) < 100;
 const okPanes = (p) => Array.isArray(p) && p.length > 0 && p.length < 5 && p.every((q) => Array.isArray(q) && q.length === 2 && num(q[0]) && num(q[1]) && q[1] > q[0]);
