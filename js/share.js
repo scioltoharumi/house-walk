@@ -18,11 +18,26 @@ export function lookOf(settings) {
   return o;
 }
 
+/** v0.21 までの記録では、LDK 北の上下2枚が1つの窓だった。2枚ぶんに分ける（sp: 分けた後の記録の印） */
+export function splitOld(edits, walls) {
+  if (edits.sp) return edits;
+  walls.forEach((w, wi) => (w.ops || []).forEach((op, oi) => {
+    const k = `w${wi}o${oi}`, e = edits.win[k]; if (op.lower === undefined || !e) return;
+    const low = `w${wi}o${op.lower}`, q = w.ops[op.lower], near = (x, y) => Math.abs(x - y) < 0.002;
+    if (e.del) { edits.win[low] = { del: true }; return; }
+    if (e.panes.length < 2) return;
+    const [p0, p1] = [e.panes[0], e.panes[e.panes.length - 1]];
+    edits.win[k] = { a: e.a, b: e.b, panes: [p1] };
+    if (!(near(e.a, q.a) && near(e.b, q.b) && near(p0[0], q.panes[0][0]) && near(p0[1], q.panes[0][1]))) edits.win[low] = { a: e.a, b: e.b, panes: [p0] };
+  }));
+  edits.sp = 1; return edits;
+}
+
 /** { edits, paints, settings } → リンクに入れる文字列 */
 export function encode({ plan, edits, paints, settings }) {
   const rec = (e) => (e.del ? { del: true } : { a: r3(e.a), b: r3(e.b), panes: e.panes.map((q) => q.map(r3)) });
   const d = {
-    v: 1, plan, look: lookOf(settings), paints,
+    v: 1, sp: 1, plan, look: lookOf(settings), paints,
     win: Object.fromEntries(Object.entries(edits.win).map(([k, e]) => [k, rec(e)])),
     added: edits.added.map((a) => ({ id: a.id, wall: a.wall, ...rec(a) })),
   };
@@ -48,6 +63,6 @@ export function decode(str, plan, walls) {
       ids.add(a.id); added.push({ id: a.id, wall: a.wall, a: a.a, b: a.b, panes: a.panes, name: '追加した窓' });
     }
     for (const [k, c] of Object.entries(d.paints || {}).slice(0, 2000)) if (/^\w{1,16}\|(\d|\*)$/.test(k) && typeof c === 'string' && /^((wood|steel):)?#[0-9a-f]{6}$/i.test(c)) paints[k] = c;
-    return { edits: { plan, win, added }, paints, look: lookOf(d.look) };
+    return { edits: splitOld({ plan, win, added, ...(d.sp === 1 ? { sp: 1 } : {}) }, walls), paints, look: lookOf(d.look) };
   } catch { return null; }
 }
