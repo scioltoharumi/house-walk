@@ -1,23 +1,23 @@
 // 家の3D下見。図面データ（plan.js）から建物を組み立て、人の目の高さで歩き回る。
 import * as THREE from '../vendor/three.module.min.js';
-import * as TEX from './tex.js?v=0.21.1';
-import { createSky, horizonColor } from './sky.js?v=0.21.1';
-import { createFx } from './fx.js?v=0.21.1';
-import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.21.1';
-import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.21.1';
-import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.21.1';
-import { LAMPS, TINTS, LIGHTS0, glow, lampMeshes, lampSources, lampIcon } from './lights.js?v=0.21.1';
-import { encode, decode, lookOf } from './share.js?v=0.21.1';
-import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.21.1';
-import { createDay, dayU, installDay } from './day.js?v=0.21.1';
+import * as TEX from './tex.js?v=0.22.0';
+import { createSky, horizonColor } from './sky.js?v=0.22.0';
+import { createFx } from './fx.js?v=0.22.0';
+import { SKISM, LMOVE, ENTS, skism, lmove, entOf, shapeOf, shapesOf, priceOf, faceParts, thumb } from './doors.js?v=0.22.0';
+import { FLOORS, floorOf, floorAlb } from './floors.js?v=0.22.0';
+import { SIDINGS, sidingOf, ROOFS, ROOF_TSUBO, ROOF_MIN, roofOf, STAIRSETS, stairOf, RAILS, railOf } from './parts.js?v=0.22.0';
+import { LAMPS, TINTS, LIGHTS0, glow, lampMeshes, lampSources, lampIcon } from './lights.js?v=0.22.0';
+import { encode, decode, splitOld, lookOf } from './share.js?v=0.22.0';
+import { PERSONS, createNav, simulate, poseAt } from './morning.js?v=0.22.0';
+import { createDay, dayU, installDay } from './day.js?v=0.22.0';
 import {
   VERSION, PLAN_ID, T, W, D, FL, CH, DOOR_H,
   walls, slabs, VAULT, ROOF_RISE, roofUnder, stairs, STAIR, fixtures, furniture, rooms, spots, checks,
-} from './plan.js?v=0.21.1';
+} from './plan.js?v=0.22.0';
 
 // 細かい形（設備・家具）と周辺の建物は、ファイルがあれば読み込む。無くても箱で動く
 const optional = (p) => import(p).catch(() => null);
-const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.21.1'), optional('./detail/furniture.js?v=0.21.1'), optional('./site.js?v=0.21.1'), optional('./detail/people.js?v=0.21.1'), optional('./detail/stuff.js?v=0.21.1'), optional('./detail/kit.js?v=0.21.1')]);
+const [wetMod, furnMod, siteMod, peopleMod, stuffMod, kitMod] = await Promise.all([optional('./detail/wet.js?v=0.22.0'), optional('./detail/furniture.js?v=0.22.0'), optional('./site.js?v=0.22.0'), optional('./detail/people.js?v=0.22.0'), optional('./detail/stuff.js?v=0.22.0'), optional('./detail/kit.js?v=0.22.0')]);
 const detailOf = (item) => (wetMod?.builders?.[item.kind] || furnMod?.builders?.[item.kind] || null);
 const SITE = siteMod?.site || null;
 
@@ -118,6 +118,7 @@ if (!edits || edits.plan !== PLAN_ID || !edits.win || typeof edits.win !== 'obje
 const okPanes = (p) => Array.isArray(p) && p.length > 0 && p.every((q) => Array.isArray(q) && isFinite(q[0] + q[1]));
 edits.added = edits.added.filter((a) => a && walls[a.wall] && isFinite(a.a + a.b) && okPanes(a.panes));
 for (const k of Object.keys(edits.win)) { const e = edits.win[k]; if (!e || !(e.del || (isFinite(e.a + e.b) && okPanes(e.panes)))) delete edits.win[k]; }
+splitOld(edits, walls);
 const saveEdits = () => store.set('edits', edits);
 const measures = [];
 let mode = 'walk';
@@ -521,11 +522,17 @@ function buildWall(w, wi) {
   if (t0 === 1 && w.ext) piece(w.a - far, w.a + HID, base, top, true);
   if (t1 === 1 && w.ext) piece(w.b - HID, w.b + far, base, top, true);
   let byDoor = false, at = w.a - (t0 && !(t0 === 1 && w.ext) ? far : 0);   // 端の面は 1mm 引っ込める（直交する壁の面と重ならないように）
-  for (const op of effOps(wi)) {
+  const ops = effOps(wi);
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
     if (op.a < at - 0.002 || op.b <= op.a) continue;   // 重なった開口は建てない
     const hid = op.kind === 'door' ? 0.012 : 0;   // ドアの脇の壁は、端を枠の中に引っ込める
     solid(at, op.a - hid, byDoor, op.kind === 'door');
-    if (op.kind === 'win') buildWindow(w, wi, op, base, top, piece, P);
+    if (op.kind === 'win') {   // 上下に並ぶ窓は、まとめて壁を組む
+      const set = [op]; at = op.b;
+      while (ops[i + 1]?.kind === 'win' && ops[i + 1].a < at + 0.01) { set.push(ops[++i]); at = Math.max(at, ops[i].b); }
+      buildWindows(w, wi, set, base, top, piece, P); byDoor = false; continue;
+    }
     else buildDoor(w, wi, op, base, top, piece, P, vTop);
     at = op.b + hid; byDoor = op.kind === 'door';
   }
@@ -538,25 +545,27 @@ function shape(L, t, w, s0, s1, half) {
     : { t, x0: s0, x1: s1, z0: w.at - half, z1: w.at + half });
 }
 
-function buildWindow(w, wi, op, base, top, piece, P) {
-  const fl = FL[w.L];
-  const ud = { name: op.name || '窓', wallIdx: wi, opId: op.id, isWin: true };
-  const fm = op.id === selWin ? MAT.frameSel : MAT.frame;
-  let y = base;
-  for (const [s, h] of [...op.panes].sort((p, q) => p[0] - q[0])) {
-    const y0 = Math.max(y, fl + s), y1 = Math.min(top, fl + h);
-    if (y1 - y0 < 0.05) continue;
-    piece(op.a - 0.001, op.b + 0.001, y, y0);
-    P(op.a, op.b, y0, y1, MAT.glass, { half: 0.008, ud, cast: false, receive: false });
-    const f = 0.045, o = { half: E + 0.012, ud, collide: false };
-    P(op.a, op.b, y0, y0 + f, fm, o); P(op.a, op.b, y1 - f, y1, fm, o);
-    P(op.a, op.a + f, y0, y1, fm, o); P(op.b - f, op.b, y0, y1, fm, o);
-    // 幅が 1m 以上の窓は、引違いの召し合わせ（中央の縦桟）を入れる
-    if (op.b - op.a >= 1.0 && y1 - y0 > 0.5) { const c = (op.a + op.b) / 2; P(c - 0.025, c + 0.025, y0 + f, y1 - f, fm, { half: 0.025, ud, collide: false }); }
-    y = y1;
+function buildWindows(w, wi, set, base, top, piece, P) {
+  const fl = FL[w.L], span = (q) => [Math.max(base, fl + q[0]), Math.min(top, fl + q[1])], ok = ([y0, y1]) => y1 - y0 >= 0.05;
+  // 壁：窓の左右の端で縦に区切り、区切りごとに窓の無い高さだけを建てる（上下の窓で幅や位置が違ってもよい）
+  const xs = [...new Set(set.flatMap((o) => [o.a, o.b]))].sort((p, q) => p - q);
+  for (let i = 0; i < xs.length - 1; i++) {
+    const c = (xs[i] + xs[i + 1]) / 2; let y = base;
+    for (const [y0, y1] of set.filter((o) => o.a < c && o.b > c).flatMap((o) => o.panes.map(span)).filter(ok).sort((p, q) => p[0] - q[0])) { piece(xs[i] - 0.001, xs[i + 1] + 0.001, y, y0); y = Math.max(y, y1); }
+    piece(xs[i] - 0.001, xs[i + 1] + 0.001, y, top);
   }
-  piece(op.a - 0.001, op.b + 0.001, y, top);
-  shape(w.L, 'win', w, op.a, op.b, 0.03);
+  for (const op of set) {
+    const ud = { name: op.name || '窓', wallIdx: wi, opId: op.id, isWin: true }, fm = op.id === selWin ? MAT.frameSel : MAT.frame;
+    for (const [y0, y1] of op.panes.map(span).filter(ok)) {
+      P(op.a, op.b, y0, y1, MAT.glass, { half: 0.008, ud, cast: false, receive: false });
+      const f = 0.045, o = { half: E + 0.012, ud, collide: false };
+      P(op.a, op.b, y0, y0 + f, fm, o); P(op.a, op.b, y1 - f, y1, fm, o);
+      P(op.a, op.a + f, y0, y1, fm, o); P(op.b - f, op.b, y0, y1, fm, o);
+      // 幅が 1m 以上の窓は、引違いの召し合わせ（中央の縦桟）を入れる
+      if (!op.fix && op.b - op.a >= 1.0 && y1 - y0 > 0.5) { const c = (op.a + op.b) / 2; P(c - 0.025, c + 0.025, y0 + f, y1 - f, fm, { half: 0.025, ud, collide: false }); }
+    }
+    shape(w.L, 'win', w, op.a, op.b, 0.03);
+  }
 }
 
 function buildDoor(w, wi, op, base, top, piece, P, vTop) {
@@ -1473,12 +1482,21 @@ $('#paintReset').addEventListener('click', (e) => twice(e.currentTarget, () => {
 
 /* ---------- 窓 ---------- */
 const findOp = (id) => { for (let wi = 0; wi < walls.length; wi++) { const op = effOps(wi).find((o) => o.id === id); if (op) return { wi, w: walls[wi], op }; } return null; };
+/** 2つの開口が、上下に重なるか（窓どうしは 50mm 空ける。ドアは床から天井まで空ける） */
+const yHit = (p, q) => p.kind === 'door' || (p.panes[0][0] < q[1] + 0.0499 && p.panes[p.panes.length - 1][1] > q[0] - 0.0499);
+const clash = (wi, id, o) => effOps(wi).some((p) => p.id !== id && p.a < o.b + 0.05 && p.b > o.a - 0.05 && yHit(p, [o.panes[0][0], o.panes[o.panes.length - 1][1]]));
+/** 窓が上下に動ける範囲（同じ位置の上や下にある窓まで） */
+function spanFor(wi, id, o) {
+  const p = o.panes[0], c = (p[0] + p[1]) / 2; let lo = 0, hi = CH[walls[wi].L];
+  for (const q of effOps(wi)) if (q.id !== id && q.kind === 'win' && q.a < o.b + 0.05 && q.b > o.a - 0.05) for (const [y0, y1] of q.panes) { if ((y0 + y1) / 2 < c) lo = Math.max(lo, y1 + 0.05); else hi = Math.min(hi, y0 - 0.05); }
+  return { lo, hi };
+}
 /** 窓が動ける範囲（同じ壁のほかの開口・直交する壁・壁の端のあいだ） */
-function gapFor(wi, id, center) {
+function gapFor(wi, id, center, pane) {
   const w = walls[wi];
   let lo = w.a + E + 0.03, hi = w.b - E - 0.03;
   // 直交する壁は、その面まで（余白を足すと、図面の脱衣室の窓が範囲の外になる）
-  const stops = effOps(wi).filter((o) => o.id !== id).map((o) => [o.a - 0.05, o.b + 0.05]).concat(cutsOf(wi).map((c) => [c - E, c + E]));
+  const stops = effOps(wi).filter((o) => o.id !== id && (!pane || yHit(o, pane))).map((o) => [o.a - 0.05, o.b + 0.05]).concat(cutsOf(wi).map((c) => [c - E, c + E]));
   for (const [a, b] of stops) {
     if (center > a && center < b) return null;
     if (b <= center) lo = Math.max(lo, b); else hi = Math.min(hi, a);
@@ -1493,7 +1511,8 @@ function windowTap(hit) {
   if (w.y0 === 0 || w.y0 > FL[w.L]) { toast('この壁には窓を足せません'); return; }
   const s = w.dir === 'v' ? hit.point.z : hit.point.x;
   // 窓の上下の壁をタップしたときは、その窓を選ぶ
-  const over = effOps(wi).find((o) => o.kind === 'win' && s > o.a - 0.05 && s < o.b + 0.05);
+  const y = hit.point.y - FL[w.L], away = (o) => Math.min(...o.panes.map(([p, q]) => Math.max(p - y, y - q)));   // 上下に2枚あるときは近いほう
+  const over = effOps(wi).filter((o) => o.kind === 'win' && s > o.a - 0.05 && s < o.b + 0.05).sort((p, q) => away(p) - away(q))[0];
   if (over) { selectWin(over.id); return; }
   const gap = gapFor(wi, null, s);
   if (!gap || gap.hi - gap.lo < 0.25) { toast('ここには窓を足す幅がありません'); return; }
@@ -1504,6 +1523,9 @@ function windowTap(hit) {
   edits.added.push({ id, wall: wi, a: c - width / 2, b: c + width / 2, panes: [[sill, sill + hgt]], name: '追加した窓' });
   saveEdits(); selectWin(id);
 }
+/** 同じ位置の上か下にある、次の窓 */
+const stacked = ({ wi, op }) => { const s = effOps(wi).filter((q) => q.kind === 'win' && q.a < op.b && q.b > op.a).sort((p, q) => q.panes[0][0] - p.panes[0][0]); return s.length > 1 ? s[(s.findIndex((q) => q.id === op.id) + 1) % s.length] : null; };
+$('#winOther').addEventListener('click', () => { const f = selWin && findOp(selWin), o = f && stacked(f); if (o) { saveEdits(); selectWin(o.id); } });
 function selectWin(id) {
   disarm($('#winDelete'));
   selWin = id; buildWalls();
@@ -1515,6 +1537,7 @@ function selectWin(id) {
   set('#winPos', 0, mm(len)); set('#winWidth', 200, Math.min(3400, mm(len)));
   set('#winSill', 0, mm(CH[w.L]) - 200); set('#winHeight', 200, mm(CH[w.L]));
   $('#winRevert').hidden = !!op.added;
+  const o = stacked(f); $('#winOther').hidden = !o; if (o) $('#winOther').textContent = o.panes[0][0] < op.panes[0][0] ? '下の窓へ' : '上の窓へ';
   $('#winBox').hidden = false;
   showWin(); placeStick();
 }
@@ -1532,18 +1555,16 @@ function showWin(skip) {
 function applyWinInput(e) {
   const f = selWin && findOp(selWin); if (!f) return;
   const { wi, w, op } = f, p0 = op.panes[op.panes.length - 1];
-  const gap = gapFor(wi, op.id, (op.a + op.b) / 2); if (!gap) return;
+  const gap = gapFor(wi, op.id, (op.a + op.b) / 2, p0); if (!gap) return;
   // 動かしたスライダーの値だけを読む（ほかの3本は 10mm 刻みに丸められているので使わない）
   const v = { winPos: (op.a + op.b) / 2 - w.a, winWidth: op.b - op.a, winSill: p0[0], winHeight: p0[1] - p0[0] };
   v[e.target.id] = +e.target.value / 1000;
   const width = clamp(v.winWidth, 0.2, gap.hi - gap.lo);
   const c = clamp(w.a + v.winPos, gap.lo + width / 2, gap.hi - width / 2);
-  const panes = op.panes.map((p) => [...p]), last = panes.length - 1;
-  const minSill = last > 0 ? panes[last - 1][1] + 0.05 : 0;
-  const sill = clamp(v.winSill, minSill, CH[w.L] - 0.2);
-  const hgt = clamp(v.winHeight, 0.2, CH[w.L] - sill);
-  panes[last] = [sill, sill + hgt];
-  const rec = { a: c - width / 2, b: c + width / 2, panes };
+  const yr = spanFor(wi, op.id, op);
+  const sill = clamp(v.winSill, yr.lo, Math.max(yr.lo, yr.hi - 0.2));
+  const hgt = clamp(v.winHeight, 0.2, Math.max(0.2, yr.hi - sill));
+  const rec = { a: c - width / 2, b: c + width / 2, panes: [[sill, sill + hgt]] };
   if (op.added) Object.assign(edits.added.find((a) => a.id === op.id), rec); else edits.win[op.id] = rec;
   showWin(e.target.id); queueWalls();
 }
@@ -1568,10 +1589,10 @@ $('#winDelete').addEventListener('click', (e) => twice(e.currentTarget, () => {
 $('#winRevert').addEventListener('click', () => {
   const f = selWin && findOp(selWin); if (!f || f.op.added) return;
   const o = f.w.ops[+selWin.slice(selWin.indexOf('o') + 1)];
-  if (effOps(f.wi).some((p) => p.id !== selWin && p.a < o.b + 0.05 && p.b > o.a - 0.05)) { toast('元の位置にほかの窓があります。先にその窓を動かすか消してください', 3500); return; }
+  if (clash(f.wi, selWin, o)) { toast('元の位置にほかの窓があります。先にその窓を動かすか消してください', 3500); return; }
   delete edits.win[selWin]; saveEdits(); selectWin(selWin);
 });
-$('#winResetAll').addEventListener('click', (e) => twice(e.currentTarget, () => { edits = { plan: PLAN_ID, win: {}, added: [] }; saveEdits(); selWin = null; $('#winBox').hidden = true; buildWalls(); renderWinList(); placeStick(); }));
+$('#winResetAll').addEventListener('click', (e) => twice(e.currentTarget, () => { edits = { plan: PLAN_ID, win: {}, added: [], sp: 1 }; saveEdits(); selWin = null; $('#winBox').hidden = true; buildWalls(); renderWinList(); placeStick(); }));
 
 function winChangeLines() {
   const lines = [], ids = [], at = [];   // ids: 消した窓の id（一覧に「図面に戻す」を出す）。at: 壁と位置（見に行くとき使う）
@@ -1600,7 +1621,7 @@ function renderWinList() {
     const li = el('li', {}, l), id = lines.ids[i];
     if (id) li.append(' ', el('button', { class: 'btn', onclick: () => {
       const m = /^w(\d+)o(\d+)$/.exec(id), o = walls[+m[1]].ops[+m[2]];
-      if (effOps(+m[1]).some((p) => p.a < o.b + 0.05 && p.b > o.a - 0.05)) { toast('元の位置にほかの窓があります。先にその窓を動かすか消してください', 3500); return; }
+      if (clash(+m[1], id, o)) { toast('元の位置にほかの窓があります。先にその窓を動かすか消してください', 3500); return; }
       delete edits.win[id]; saveEdits(); buildWalls(); renderWinList();
     } }, '図面に戻す'));
     ul.append(li);
@@ -2920,7 +2941,7 @@ async function checkVersion() {
   if (Date.now() - verAsked < 60000 || document.querySelector('#newVer')) return;
   verAsked = Date.now();
   try {
-    const t = await (await fetch(new URL('./plan.js?v=0.21.1', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
+    const t = await (await fetch(new URL('./plan.js?v=0.22.0', import.meta.url).pathname + '?t=' + Date.now(), { cache: 'no-store' })).text();
     const v = /VERSION = '([^']+)'/.exec(t)?.[1];
     if (!v || v === VERSION) return;
     const b = document.createElement('button');
@@ -2969,6 +2990,7 @@ window.__hw = {
     return { x: player.x, z: player.z, feet: player.feet, reached: Math.hypot(x - player.x, z - player.z) < 0.05 };
   },
   room: roomName,
+  get northWin() { const wi = walls.findIndex((w) => w.ops?.some((o) => o.lower !== undefined)), oi = walls[wi].ops.findIndex((o) => o.lower !== undefined); return [`w${wi}o${oi}`, `w${wi}o${walls[wi].ops[oi].lower}`]; },
   state: () => ({
     mode, memos, measures: measures.map((q) => ({ mm: q.mm })), paints,
     winEdits: { ...edits.win, ...Object.fromEntries(edits.added.map((a) => [a.id, a])) },

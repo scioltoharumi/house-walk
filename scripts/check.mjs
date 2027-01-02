@@ -656,6 +656,18 @@ try {
     await click("#winClose");
     check("窓: #winClose で #winBox が閉じる", await waitFor(isClosed("#winBox")));
 
+    // LDK 北の上下2枚は、別々に選べて、別々に動く
+    await tp(2.46, 1.9, 3.042, 0);
+    const nk = await ev('window.__hw.state().winEdits'), N = Object.keys(nk).length, title = () => ev('document.querySelector("#winTitle").textContent');
+    await tapWorld(2.1, 3.042 + 1.8, 0); const t1 = await title(); await setValue("#winWidth", 1000);
+    await click("#winOther"); const t2 = await title(); await click("#winClose");
+    await tp(2.46, 1.9, 3.042, 0, -0.7); await tapWorld(2.46, 3.042 + 0.2, 0); const t3 = await title(); await setValue("#winHeight", 2000); await setValue("#winPos", 800);
+    const e2 = Object.entries((await state()).winEdits).filter(([k]) => !(k in nk)).map(([, e]) => e), up = e2.find((e) => e.panes[0][0] > 1), lo = e2.find((e) => e.panes[0][0] < 0.1);
+    check("窓: LDK 北の上下の窓を別々に選べる", /大きい窓/.test(t1) && /下の窓/.test(t2) && t3 === t2, `${t1} / ${t2} / ${t3}`);
+    check("窓: 上下の窓は、幅・位置・高さが別々に変わり、ぶつからない", N + 2 === N + e2.length && Math.abs(up.b - up.a - 1) < 0.001 && Math.abs(up.panes[0][0] - 1.03) < 0.001 && Math.abs(lo.b - lo.a - 1.64) < 0.02 && lo.a < 0.15 && lo.panes[0][1] > 0.9 && lo.panes[0][1] <= 0.9801, js([up, lo]));
+    await tp(1.9, 2.6, 3.042, 0, -0.1); await shot("12b-上下の窓を別々に");
+    await click("#winClose");
+
     // 壁をタップして窓を追加する。タップする点が画面に映るよう、その正面へ移ってから
     const before = keyCount((await state()).winEdits);
     await tp(1.6, 1.5, 3.042, PI / 2);
@@ -692,6 +704,11 @@ try {
     const b = await state(); check("共有: 自分の表示に戻せる", keyCount(b.winEdits) === 1 && b.winEdits.w14o0.a === 3 && !(await ev("location.hash")), js(b.winEdits));
     await open(url); await click("#shareKeep"); await click("#shareKeep"); await sleep(500); await waitFor("!!(window.__hw && window.__hw.ready === true)", READY_MS);
     const k = await state(); check("共有: 取り込むと、この端末に残る", keyCount(k.winEdits) === 3 && k.settings.loftH === 1.5 && !(await ev("location.hash")), js([k.winEdits, k.settings.loftH]));
+    // v0.21 までのリンク（上下2枚が1つの窓）は、2枚に分けて読む
+    const old = (w) => PAGE + "#s=" + Buffer.from(JSON.stringify({ v: 1, plan: "plan-20261223-a", look: {}, paints: {}, win: w, added: [] })).toString("base64url"), NW = await ev('window.__hw.northWin');
+    await open(old({ [NW[0]]: { a: 1.2, b: 2.84, panes: [[0, 0.37], [1.2, 2.2]] } })); const o1 = (await state()).winEdits;
+    await open(old({ [NW[0]]: { del: true } })); const o2 = (await state()).winEdits;
+    check("共有: 古いリンクの LDK 北の窓は2枚に分けて開く", js(o1[NW[0]]?.panes) === "[[1.2,2.2]]" && js(o1[NW[1]]?.panes) === "[[0,0.37]]" && o1[NW[1]].a === 1.2 && o2[NW[0]].del && o2[NW[1]].del, js([o1, o2]));
     await open(PAGE + "#s=abc"); check("共有: 壊れたリンクでも普通に開く", keyCount((await state()).winEdits) === 3 && (await ev('document.querySelector("#shareBox").hidden')));
   });
 

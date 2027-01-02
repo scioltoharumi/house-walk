@@ -369,6 +369,7 @@
   <div class="row" data-row="winHeight" hidden><button class="step" data-d="-1" aria-label="10mm 減らす">−</button><input type="range" id="winHeight" step="10" aria-label="窓の高さ"><button class="step" data-d="1" aria-label="10mm 増やす">＋</button></div>
   <div class="btns">
     <button class="btn pri" id="winClose">できた</button>
+    <button class="btn" id="winOther" hidden>下の窓へ</button>
     <button class="btn" id="winShare">リンクで共有</button>
     <button class="btn" id="winRevert">図面に戻す</button>
     <button class="btn warn" id="winDelete">この窓を消す</button>
@@ -465,7 +466,7 @@
       <li>「ベッド高さ」：3階の納戸にいるときに出る。ロフトベッドの高さを変えて、上と下の空きを確かめる。</li>
       <li>「朝の動き」：大人2人と3歳の子どもが、起きてから出かけるまでを再生する。名前を押すとその人を追う。「中へ」「後ろ」で、その人の目線や後ろ姿に切り替わる。</li>
       <li>ドアは近づくと開く。</li>
-      <li>「メモ」：場所をタップして気づきを書く。「計測」：2点をタップして距離を測る。「色」：色を選んで面をタップ。「窓」：窓をタップして動かす、壁をタップして窓を足す。</li>
+      <li>「メモ」：場所をタップして気づきを書く。「計測」：2点をタップして距離を測る。「色」：色を選んで面をタップ。「窓」：窓をタップして動かす（上下に並ぶ窓も1枚ずつ）、壁をタップして窓を足す。</li>
       <li>メモ・色・窓の変更は、この端末のブラウザに保存される。ほかの端末には移らない。</li>
       <li>設備・建具・家具の形は、普及グレードの寸法で仮に置いたもの。周辺の建物は、輪郭と高さだけが実際のデータで、壁や窓は飾り。</li>
     </ul>
@@ -493,6 +494,6 @@
     addEventListener('error', fail, true); addEventListener('unhandledrejection', fail);
   })();
 </script>
-<script type="module" src="js/app.js?v=0.21.1"></script>
+<script type="module" src="js/app.js?v=0.22.0"></script>
 </body>
 </html>
